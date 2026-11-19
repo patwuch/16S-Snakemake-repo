@@ -17,6 +17,8 @@ For more details, please visit [our landing page](https://microbiome-in-tmu.myst
 
 See [`quickstart.md`](quickstart.md) for metadata.tsv column-naming rules and general Snakemake usage tips (dry runs, `--until`, `--touch`, etc), and [`pipeline_overview.md`](pipeline_overview.md) for a stage-by-stage walkthrough of what the Snakemake workflow actually does, from manifest building through the final PDF report.
 
+Running the pipeline with an AI agent? Point it at [`AGENTS.md`](AGENTS.md) first, it has the dos and don'ts.
+
 ## Currently Supported Taxonomic/Phylogeny Databases
 
 * Greengenes2

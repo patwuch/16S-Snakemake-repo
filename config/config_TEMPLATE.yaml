@@ -1,6 +1,6 @@
 # This is the sample configuration file for the microbiome analysis workflow of Core Laboratory of Human Microbiome, TMU.
 # Please modify the parameters according to your experimental design and analysis needs.
-# Save the modified file as '{PROJECT_NAME}.yaml' in the same directory as the Snakefile.
+# Save the modified file as 'config_{STUDY_NAME}.yaml' in this config/ folder.
 ##############################################
 # Project Information
 ##############################################

@@ -10,9 +10,9 @@ By optionally creating a 'PrimaryOrder' and/or a 'PrimaryColor' column, plots ge
 
 Non-primary grouping axis will be generated alphanumerically, and only one primary grouping axis can exist in a single run.
 
-## Customising your config_project.yaml
+## Customising your config
 
-Consult config_project.yaml in the config folder and follow its instructions.
+Copy `config/config_TEMPLATE.yaml` to `config/config_<project>.yaml` and follow its instructions.
 
 ## Starting a Snakemake Run
 
@@ -37,7 +37,7 @@ cd /srv/projects/16S-Snakemake-repo
 (D) Append the string in step C to the helper script, so you run:
 
 ```Shell
-scripts/run_snakemake.sh --cores all --sdm apptainer --configfile config/config_template.yaml
+scripts/run_snakemake.sh --cores all --sdm apptainer --configfile config/config_TEMPLATE.yaml
 ```
 
 ## Run as SLURM Batch Jobs
@@ -47,7 +47,7 @@ To launch multiple project runs in parallel, use **sbatch**.
 ```Shell
 sbatch --job-name=tisha260707 scripts/slurm/submit_project.sbatch config/config_tisha260707.yaml
 sbatch --job-name=hu260708 scripts/slurm/submit_project.sbatch config/config_hu260708.yaml
-sbatch --job-name=ahmad260220 scripts/slurm/submit_project.sbatch config/config_ahmad260220
+sbatch --job-name=ahmad260220 scripts/slurm/submit_project.sbatch config/config_ahmad260220.yaml
 ```
 
 You can give --job-name any value you want, it does not necessarily need to match the config or the project folder as strictly. But for your own sake it is recommended to name it the same.
