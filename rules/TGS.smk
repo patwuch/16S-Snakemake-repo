@@ -198,8 +198,10 @@ rule TGS_generate_rarefied_version_nonphylogenetic:
         rarefy_csv = TABLES_DIR / "rarefy_depth.csv"
     output:
         rarefied_table = QIIME_DIR / "table-analysis-rarefied.qza"
-    params:
-        depth = lambda wildcards: read_rarefy_depth(wildcards)
+    # depth is read from the CSV in the shell, not via params: params are
+    # evaluated when Snakemake plans the run, before the CSV exists, so a
+    # resumed run would see "params changed" and redo this and everything
+    # downstream.
     container:
         QIIME_CONTAINER
     resources:
@@ -211,19 +213,13 @@ rule TGS_generate_rarefied_version_nonphylogenetic:
     shell:
         """
         exec > {log} 2>&1
+        depth=$(tail -n 1 {input.rarefy_csv})
+        [[ "$depth" =~ ^[0-9]+$ ]] || {{ echo "No numeric rarefaction depth in {input.rarefy_csv}" >&2; exit 1; }}
         qiime feature-table rarefy \
             --i-table {input.table} \
-            --p-sampling-depth {params.depth} \
+            --p-sampling-depth "$depth" \
             --o-rarefied-table {output.rarefied_table}
         """
-
-def read_rarefy_depth(wildcards):
-    import csv
-    csv_file = TABLES_DIR / "rarefy_depth.csv"
-    with open(csv_file) as f:
-        reader = csv.DictReader(f)
-        row = next(reader)
-        return int(row["rarefaction_depth"])
 
 
 rule TGS_export_table_to_biom:

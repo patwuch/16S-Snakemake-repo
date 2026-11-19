@@ -75,15 +75,6 @@ def find_phylogeny(wildcards):
 
 
 
-def read_db_rarefy_depth(wildcards):
-    import csv
-    csv_file = TABLES_DIR / f"{wildcards.db}_rarefy_depth.csv"
-    with open(csv_file) as f:
-        reader = csv.DictReader(f)
-        row = next(reader)
-        return int(row["rarefaction_depth"])
-
-
 rule export_db_table_for_summary_tsv:
     input:
         table = QIIME_DIR / "{db}-table.qza"
@@ -153,24 +144,28 @@ rule rarefy_phylogenetic_table:
         rarefy_csv = TABLES_DIR / "{db}_rarefy_depth.csv"
     output:
         rarefied = QIIME_DIR / "{db}-table-rarefied.qza"
-    params:
-        depth = lambda wildcards: read_db_rarefy_depth(wildcards)
+    # depth is read from the CSV in the shell, not via params: params are
+    # evaluated when Snakemake plans the run, before the CSV exists, so a
+    # resumed run would see "params changed" and redo this and everything
+    # downstream.
     container:
         QIIME_CONTAINER
     resources:
         mem_mb = 4000
     message:
         """
-        [QIIME] Rarefying {wildcards.db} feature table to depth {params.depth}...
+        [QIIME] Rarefying {wildcards.db} feature table...
         """
     log:
         STUDY_DIR / "logs/rarefy_phylogenetic_table/{db}.log"
     shell:
         """
         exec > {log} 2>&1
+        depth=$(tail -n 1 {input.rarefy_csv})
+        [[ "$depth" =~ ^[0-9]+$ ]] || {{ echo "No numeric rarefaction depth in {input.rarefy_csv}" >&2; exit 1; }}
         qiime feature-table rarefy \
             --i-table {input.table} \
-            --p-sampling-depth {params.depth} \
+            --p-sampling-depth "$depth" \
             --o-rarefied-table {output.rarefied}
         """
 
@@ -183,7 +178,7 @@ rule calc_alpha_diversity_phylogenetic:
     container:
         QIIME_CONTAINER
     resources:
-        mem_mb = 4000
+        mem_mb = 8000  # same Greengenes2 tree as calc_beta_diversity_phylogenetic; OOM at 4000 (lin260819)
     message:
         """
         [QIIME] Calculating phylogenetic alpha diversity metric (Faith's PD) from rarefied phylogenetic feature table...

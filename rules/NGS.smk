@@ -122,18 +122,6 @@ rule NGS_generate_trunc_len:
         """
 
 
-def read_trunc_len(wildcards):
-    import csv
-    csv_file = TABLES_DIR / "trunc_len.csv"
-    try:
-        with open(csv_file) as f:
-            reader = csv.DictReader(f)
-            row = next(reader)
-            return {"trunc_len_f": int(row["trunc_len_f"]),
-                    "trunc_len_r": int(row["trunc_len_r"])}
-    except (StopIteration, FileNotFoundError): # used for touching
-        return {"trunc_len_f": 0, "trunc_len_r": 0}
-
 # Base names
 BASE_TABLE = "table-dada2.qza"
 BASE_REP = "rep-seqs-dada2.qza"
@@ -153,11 +141,13 @@ rule NGS_dada2:
         rep_seqs = QIIME_DIR / BASE_REP,
         stats = QIIME_DIR / DADA2_STATS,
         base_transition = QIIME_DIR / "base-transition-stats-dada2.qza"
+    # trunc lengths are read from trunc_len.csv in the shell, not via params:
+    # params are evaluated when Snakemake plans the run, before the CSV
+    # exists, so they were recorded as 0 and every resumed run saw "params
+    # changed" and redid DADA2 and everything downstream.
     params:
         trim_left_f = dada2_trim_left_f,
-        trim_left_r = dada2_trim_left_r,
-        trunc_len_f = lambda wildcards: read_trunc_len(wildcards)["trunc_len_f"],
-        trunc_len_r = lambda wildcards: read_trunc_len(wildcards)["trunc_len_r"]
+        trim_left_r = dada2_trim_left_r
     threads: n_threads
     container:
         QIIME_CONTAINER
@@ -174,12 +164,14 @@ rule NGS_dada2:
     shell:
         """
         exec > {log} 2>&1
+        IFS=, read -r trunc_f trunc_r <<< "$(tail -n 1 {input.trunc_len_csv})"
+        [[ "$trunc_f" =~ ^[0-9]+$ && "$trunc_r" =~ ^[0-9]+$ ]] || {{ echo "No numeric trunc lengths in {input.trunc_len_csv}" >&2; exit 1; }}
         qiime dada2 denoise-paired \
             --i-demultiplexed-seqs {input.trimmed_qza} \
             --p-trim-left-f {params.trim_left_f} \
             --p-trim-left-r {params.trim_left_r} \
-            --p-trunc-len-f {params.trunc_len_f} \
-            --p-trunc-len-r {params.trunc_len_r} \
+            --p-trunc-len-f "$trunc_f" \
+            --p-trunc-len-r "$trunc_r" \
             --o-table {output.table} \
             --o-representative-sequences {output.rep_seqs} \
             --o-denoising-stats {output.stats} \
@@ -295,8 +287,7 @@ rule NGS_make_rarefied_version:
         rarefy_csv = TABLES_DIR / "rarefy_depth.csv"
     output:
         rarefied_table = QIIME_DIR / "table-analysis-rarefied.qza"
-    params:
-        depth = lambda wildcards: read_rarefy_depth(wildcards)
+    # depth is read from the CSV in the shell, not via params (see NGS_dada2).
     container:
         QIIME_CONTAINER
     resources:
@@ -308,19 +299,13 @@ rule NGS_make_rarefied_version:
     shell:
         """
         exec > {log} 2>&1
+        depth=$(tail -n 1 {input.rarefy_csv})
+        [[ "$depth" =~ ^[0-9]+$ ]] || {{ echo "No numeric rarefaction depth in {input.rarefy_csv}" >&2; exit 1; }}
         qiime feature-table rarefy \
             --i-table {input.table} \
-            --p-sampling-depth {params.depth} \
+            --p-sampling-depth "$depth" \
             --o-rarefied-table {output.rarefied_table}
         """
-
-def read_rarefy_depth(wildcards):
-    import csv
-    csv_file = TABLES_DIR / "rarefy_depth.csv"
-    with open(csv_file) as f:
-        reader = csv.DictReader(f)
-        row = next(reader)
-        return int(row["rarefaction_depth"])
 
 
 rule NGS_export_table_to_biom:
