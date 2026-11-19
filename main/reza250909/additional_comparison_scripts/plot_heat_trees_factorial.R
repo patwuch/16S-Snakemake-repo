@@ -1,25 +1,25 @@
 #!/usr/bin/env Rscript
-# Heat trees (metacoder::heat_tree, drawn with ggplot2) for the four ANCOM-BC2
-# contrasts of reza250909's Diet x Radiation factorial, in place of the barplot
+# Heat trees (metacoder::heat_tree, drawn with ggplot2) for the four MaAsLin3
+# contrasts of reza250909's Diet x Radiation factorial (ANCOM-BC2 until 2026-11-17), in place of the barplot
 # and cladogram pairs, and one for the interaction (see draw_interaction).
 # Greengenes2 only.
 #
 # One tree per contrast and view. The tree is the taxonomy of the taxa the
-# panel covers: the 104 taxa ANCOM-BC2 tests, plus that contrast's structural
-# zeros (tables/..._structural_zeros.tsv).
-#  * Tips of tested taxa are coloured by their ANCOM-BC2 log2FC for the contrast,
-#    read from the fit whose reference matches it, on a scale running from the
+# panel covers: the taxa MaAsLin3 fits for that row (present in both compared
+# groups), plus that contrast's structural zeros (tables/..._structural_zeros.tsv).
+#  * Tips of tested taxa are coloured by their MaAsLin3 abundance coefficient
+#    (log2 share of reads), from run_maaslin3_rows.R, on a scale running from the
 #    second-named group's colour through white to the first-named group's.
 #  * Structural zeros have no log2FC; they are drawn in the colour of the group
 #    that has them and labelled with their presence counts and their share of
 #    reads in the mice that carry them (median and range, from structural_zeros.py).
-#  * Internal nodes are a pale neutral and drawn small: ANCOM-BC2 was fitted to the tips only, and a
+#  * Internal nodes are a pale neutral and drawn small: MaAsLin3 was fitted to the tips only, and a
 #    genus or family is never refitted, so an internal node carries no estimate.
 #  * A feature classified no further than genus (or family) gets its own tip
 #    under that node (see lineage_tokens), so its colour never reads as an
 #    estimate for the whole genus.
-# Labels: structural zeros, and tested taxa with q < 0.05 (none of which
-# passes ANCOM-BC2's sensitivity check here).
+# Labels: structural zeros, and tested taxa with q < 0.05: solid ring when the
+# call holds in all 32 leave-one-mouse-out refits, long-dashed when it does not.
 #
 # Usage, inside containers/metacoder-env.sif:
 #   Rscript plot_heat_trees_factorial.R [--genus-names-only]
@@ -40,7 +40,9 @@ if (packageVersion("metacoder") != "0.3.9")
 
 GENUS_ONLY <- "--genus-names-only" %in% commandArgs(trailingOnly = TRUE)
 DB    <- "Greengenes2"
-STEM  <- paste0("ANCOMBC2_factorial_", DB)
+STEM  <- paste0("MaAsLin3_factorial_", DB)
+SZ_STEM <- paste0("presence_factorial_", DB)   # structural_zeros.py's outputs
+ROWS_TSV <- file.path(TAB_DIR, "maaslin3", paste0(STEM, "_min4_median_rows.tsv"))
 ALPHA <- 0.05
 
 GROUP_COLOUR <- c(Control = "#4D4D4D", IR = "#377EB8", SCFAs = "#E41A1C", "SCFAs+IR" = "#4DAF4A")
@@ -49,18 +51,38 @@ MID_INK      <- "#F4F4F2"
 RANKS <- c("d", "p", "c", "o", "f", "g", "s")
 RANK_WORD <- c(d = "domain", p = "phylum", c = "class", o = "order", f = "family", g = "genus", s = "species")
 
-# key -> fit suffix, coefficient, first-named (positive) group, second-named group, title
+# key -> MaAsLin3 row, first-named (positive) group, second-named group, title.
+# Keys keep the ANCOM-BC2 coefficient names, so figure file names line up.
 PANELS <- list(
-  DietSCFAs          = list(fit = "",          coef = "DietSCFAs",   pos = "SCFAs",    neg = "Control",
+  DietSCFAs          = list(row = "SCFAs vs Control",  pos = "SCFAs",    neg = "Control",
                             title = "SCFAs vs Control, unirradiated"),
-  radrefIR_DietSCFAs = list(fit = "_radrefIR", coef = "DietSCFAs",   pos = "SCFAs+IR", neg = "IR",
+  radrefIR_DietSCFAs = list(row = "SCFAs+IR vs IR",    pos = "SCFAs+IR", neg = "IR",
                             title = "SCFAs+IR vs IR"),
-  RadiationIR        = list(fit = "",          coef = "RadiationIR", pos = "IR",       neg = "Control",
+  RadiationIR        = list(row = "IR vs Control",     pos = "IR",       neg = "Control",
                             title = "IR vs Control, control diet"),
-  refSCFAs_RadiationIR = list(fit = "_refSCFAs", coef = "RadiationIR", pos = "SCFAs+IR", neg = "SCFAs",
+  refSCFAs_RadiationIR = list(row = "SCFAs+IR vs SCFAs", pos = "SCFAs+IR", neg = "SCFAs",
                             title = "SCFAs+IR vs SCFAs"))
 
-sz_all <- read.delim(file.path(TAB_DIR, paste0(STEM, "_structural_zeros.tsv")), check.names = FALSE, quote = "")
+sz_all <- read.delim(file.path(TAB_DIR, paste0(SZ_STEM, "_structural_zeros.tsv")), check.names = FALSE, quote = "")
+ma <- read.delim(ROWS_TSV, check.names = FALSE, quote = "", stringsAsFactors = FALSE)
+ma <- ma[ma$model == "abundance", ]
+ma$robust <- toupper(as.character(ma$robust)) == "TRUE"
+# Fitted rows of one report row: taxon, log2 coefficient, q, robust.
+fitted_row <- function(row) {
+  x <- ma[ma$row == row & !is.na(ma$p), ]
+  if (nrow(x) == 0) stop("no fitted MaAsLin3 rows for ", row)
+  x
+}
+CELL_COLS <- c(Control = "n_Control_None", IR = "n_Control_IR", SCFAs = "n_SCFAs_None", "SCFAs+IR" = "n_SCFAs_IR")
+# Colour limit: the 95th percentile of |estimate|, rounded up to a whole log2.
+# A taxon carried by a few mice can have an estimate of 10 log2 or more, and
+# scaling to it would leave every other tip near white; beyond the limit a tip
+# takes the end colour. Computed before the genus filter, so both views share it.
+colour_limit <- function(x) ceiling(quantile(abs(x), 0.95, na.rm = TRUE, names = FALSE))
+clip <- function(x, lim) pmax(pmin(x, lim), -lim)
+RING_STYLES <- list(
+  robust = list(lty = "solid", radius = 1.45, text = sprintf("q < %.2f, holds without any one mouse", ALPHA)),
+  fragile = list(lty = "42", radius = 1.45, text = sprintf("q < %.2f, does not hold without every mouse", ALPHA)))
 
 # Lineage tokens for one taxon, ending in a tip of its own. A feature named to
 # species ends at its species. Otherwise it gets a tip under its deepest named
@@ -155,6 +177,7 @@ add_rings <- function(p, rings, styles, fixed_r = NULL) {
   }
   df <- do.call(rbind, Map(one, rings, names(rings)))
   if (is.null(df)) return(p)
+  styles <- styles[names(styles) %in% names(rings)[lengths(rings) > 0]]   # no legend line for an empty ring set
   p + geom_path(data = df, aes(x = x, y = y, group = group, linetype = lty),
                 colour = "#2b2b28", linewidth = 0.45, inherit.aes = FALSE) +
     scale_linetype_manual(values = vapply(styles, `[[`, character(1), "lty"),
@@ -308,14 +331,14 @@ save_tree <- function(p, keys, key, title, subtitle, sidecar, key_extra = 0) {
 # ---------- one tree per contrast ----------
 
 draw_panel <- function(key, sp) {
-  fit <- read.delim(file.path(TAB_DIR, paste0(STEM, sp$fit, ".tsv")), check.names = FALSE, quote = "")
-  tested <- data.frame(taxon = fit$taxon, lfc = fit[[paste0("lfc_", sp$coef)]] / log(2),
-                       q = fit[[paste0("q_", sp$coef)]], sz = FALSE, present_in = NA_character_,
-                       counts = NA_character_, share = NA_character_, stringsAsFactors = FALSE)
+  fit <- fitted_row(sp$row)
+  tested <- data.frame(taxon = fit$taxon, lfc = fit$coef, q = fit$q, robust = fit$robust, sz = FALSE,
+                       present_in = NA_character_, counts = NA_character_, share = NA_character_,
+                       stringsAsFactors = FALSE)
   contrast <- paste(sp$pos, "vs", sp$neg)
   z <- sz_all[sz_all$contrast == contrast, ]
   if (nrow(z) == 0) stop("no structural-zero rows for ", contrast)
-  zdf <- data.frame(taxon = z$taxon, lfc = NA_real_, q = NA_real_, sz = TRUE, present_in = z$present_in,
+  zdf <- data.frame(taxon = z$taxon, lfc = NA_real_, q = NA_real_, robust = FALSE, sz = TRUE, present_in = z$present_in,
                     counts = ifelse(z$present_in == sp$pos,
                                     sprintf("%d/%d vs 0/%d", z$n_present, z$n_group, z$n_group),
                                     sprintf("0/%d vs %d/%d", z$n_group, z$n_present, z$n_group)),
@@ -325,53 +348,56 @@ draw_panel <- function(key, sp) {
   d <- rbind(tested, zdf)
   # Colour limit from every tested taxon, so a colour means the same log2FC in
   # the species view and the genus view of one contrast.
-  lim <- max(abs(d$lfc), na.rm = TRUE)
+  lim <- colour_limit(d$lfc)
   if (GENUS_ONLY) d <- d[vapply(d$taxon, genus_or_above, logical(1)), ]
   tr <- build_tree(d, key); row <- tr$row
 
   ht_colour <- rep(INTERNAL_INK, length(tr$ids))
   is_tested_tip <- !is.na(row) & !d$sz[row]
   is_sz_tip <- !is.na(row) & d$sz[row]
-  ht_colour[is_tested_tip] <- format(round(d$lfc[row[is_tested_tip]], 4), scientific = FALSE, trim = TRUE)
+  ht_colour[is_tested_tip] <- format(round(clip(d$lfc[row[is_tested_tip]], lim), 4), scientific = FALSE, trim = TRUE)
   ht_colour[is_sz_tip] <- GROUP_COLOUR[d$present_in[row[is_sz_tip]]]
   ht_colour[is_tested_tip & is.na(d$lfc[row])] <- INTERNAL_INK
   hit <- is_tested_tip & !is.na(d$q[row]) & d$q[row] < ALPHA
+  rob <- hit & d$robust[row]; fra <- hit & !d$robust[row]
   ht_label <- rep(NA_character_, length(tr$ids))       # names go in the key panel
 
   ramp <- c(GROUP_COLOUR[[sp$neg]], MID_INK, GROUP_COLOUR[[sp$pos]])
   p <- draw_tree(tr, ht_label, ht_colour, ramp, lim)
   # Dashed round a structural zero (no log2FC, so its fill is the group colour
   # at full strength, not an effect size), solid round a tested taxon at q < 0.05.
-  p <- add_rings(p, list(hit = tr$ids[hit], sz = tr$ids[is_sz_tip]),
-                 list(hit = list(lty = "solid", radius = 1.45, text = sprintf("q < %.2f, fails the sensitivity check", ALPHA)),
-                      sz = list(lty = "22", radius = 1.45, text = "structural zero: in one group only, no log2FC")))
-  p <- add_colourbar(p, ramp, lim, sprintf("log2FC (ANCOM-BC2)   %s higher ←  → %s higher", sp$neg, sp$pos))
+  p <- add_rings(p, list(robust = tr$ids[rob], fragile = tr$ids[fra], sz = tr$ids[is_sz_tip]),
+                 c(RING_STYLES, list(sz = list(lty = "22", radius = 1.45, text = "structural zero: in one group only, no log2FC"))))
+  p <- add_colourbar(p, ramp, lim, sprintf("log2 change in share (MaAsLin3, ends hold everything beyond ±%g)   %s higher ←  → %s higher", lim, sp$neg, sp$pos))
+  hit_text <- function(h) sprintf("%s   %s", tr$label[row[h]], sub("-", "\u2212", sprintf("%+.2f", d$lfc[row[h]])))
   keys <- assign_keys(p, list(
     list(tids = tr$ids[hit], name = "hit", keys = "number",
-         header = sprintf("q < %.2f, fails the sensitivity check (solid ring) · log2FC", ALPHA),
-         text = sprintf("%s   %s", tr$label[row[hit]], sub("-", "\u2212", sprintf("%+.2f", d$lfc[row[hit]])))),
+         header = sprintf("q < %.2f (solid ring: holds without any one mouse; dashed: does not) · log2", ALPHA),
+         text = hit_text(hit)),
     list(tids = tr$ids[is_sz_tip], name = "sz", keys = "letter",
          header = sprintf("Structural zeros (dashed ring) · present %s vs %s · share of reads where present", sp$pos, sp$neg),
          text = sprintf("%s   %s · %s", tr$label[row[is_sz_tip]], d$counts[row[is_sz_tip]], d$share[row[is_sz_tip]]))))
   n_hit <- sum(hit); n_sz <- sum(is_sz_tip); n_tips <- sum(!is.na(row))
   view <- if (GENUS_ONLY) "genus-level names only · " else ""
   name <- save_tree(p, keys, key, sp$title,
-    sprintf("%s%s · %d tips · pale nodes: ranks above the tested taxa, no estimate · keyed: %d taxa at q < %.2f (none passes the sensitivity check), %d structural zeros (%s vs %s)",
-            view, DB, n_tips, n_hit, ALPHA, n_sz, sp$pos, sp$neg),
-    data.frame(pos = sp$pos, neg = sp$neg, tips = n_tips, labelled_hits = n_hit, structural_zeros = n_sz,
+    sprintf("%s%s · %d tips · pale nodes: ranks above the tested taxa, no estimate · keyed: %d taxa at q < %.2f (%d hold without any one mouse), %d structural zeros (%s vs %s)",
+            view, DB, n_tips, n_hit, ALPHA, sum(rob), n_sz, sp$pos, sp$neg),
+    data.frame(pos = sp$pos, neg = sp$neg, tips = n_tips, labelled_hits = n_hit, robust_hits = sum(rob), structural_zeros = n_sz,
                sz_in_pos = sum(d$present_in[row[is_sz_tip]] == sp$pos),
                sz_in_neg = sum(d$present_in[row[is_sz_tip]] == sp$neg), lfc_limit = lim))
   message(sprintf("[heattree] %s: %d tips, %d q < %.2f labelled, %d structural zeros", name, n_tips, n_hit, ALPHA, n_sz))
 }
 
 # ---------- the interaction ----------
-# Tips: all 135 prevalence-filtered taxa. The 104 in every group are coloured
-# by the ANCOM-BC2 interaction coefficient (default fit, log2): right of zero,
+# Tips: all 135 prevalence-filtered taxa. Those MaAsLin3 fits for the
+# interaction (in every group) are coloured by its coefficient (log2): right of zero,
 # irradiation raises the taxon more, or lowers it less, on SCFAs than on the
 # control diet. No group owns either side, so the scale is a neutral
-# purple-orange diverging one, not two group colours. The 31 absent from a
-# whole group have no abundance interaction and are a flat warm grey. Rings:
-# solid for ANCOM-BC2 q < 0.05; dotted on every structural zero, keyed with the
+# purple-orange diverging one, not two group colours. The rest have no
+# abundance interaction and are a flat warm grey: the 31 absent from a whole
+# group, and any in every group too sparse to fit. Rings: solid for q < 0.05
+# holding in every leave-one-out refit, dashed for one that does not; dotted
+# on every structural zero, keyed with the
 # mice carrying it in each group. Presence is not tested (removed 2026-10-01):
 # the dotted rings mark taxa to inspect, not calls.
 INTERACTION_RAMP <- c("#5E3C99", "#F7F7F7", "#E66101")
@@ -380,35 +406,32 @@ NO_ESTIMATE_INK  <- "#A9A395"
 # sized: tip size = mice carrying the taxon, rings fixed at a 32-mouse tip (user, 2026-10-01).
 draw_interaction <- function(sized = TRUE) {
   key <- "interaction"; coef <- "DietSCFAs:RadiationIR"
-  fit <- read.delim(file.path(TAB_DIR, paste0(STEM, ".tsv")), check.names = FALSE, quote = "")
-  un <- read.delim(file.path(TAB_DIR, paste0(STEM, "_untestable_absent_from_a_cell.tsv")),
-                   check.names = FALSE, quote = "")
-  cells <- grep(" \\(n=", names(un), value = TRUE)
-  un$carriers <- apply(un[cells], 1, function(v)
-    paste(sprintf("%s %s/%s", sub(" \\(n=.*", "", cells), v, sub(".*n=(\\d+)\\)", "\\1", cells)), collapse = " · "))
-  d <- data.frame(taxon = c(fit$taxon, un$taxon), stringsAsFactors = FALSE)
-  d$carriers <- un$carriers[match(d$taxon, un$taxon)]
-  # Mice carrying each taxon, of 32: tested taxa from their zero counts, structural zeros from
-  # their sample counts.
-  ix <- read.delim(file.path(TAB_DIR, "DA_interaction_intersection_Greengenes2.tsv"), check.names = FALSE, quote = "")
+  rowname <- "Interaction: SCFAs vs Control"
+  all_rows <- ma[ma$row == rowname, ]   # every prevalence-filtered taxon, fitted or not
+  fit <- fitted_row(rowname)
+  d <- data.frame(taxon = all_rows$taxon, stringsAsFactors = FALSE)
   n_all <- 32
-  d$mice <- ifelse(d$taxon %in% un$taxon, un$n_samples[match(d$taxon, un$taxon)],
-                   n_all - ix$n_zero_mice[match(d$taxon, ix$taxon)])
-  if (anyNA(d$mice)) stop("mice carrying a taxon missing for ", sum(is.na(d$mice)), " taxa")
-  d$lfc <- fit[[paste0("lfc_", coef)]][match(d$taxon, fit$taxon)] / log(2)
-  d$q   <- fit[[paste0("q_", coef)]][match(d$taxon, fit$taxon)]
+  cnt <- as.matrix(all_rows[, CELL_COLS]); colnames(cnt) <- names(CELL_COLS)
+  d$mice <- rowSums(cnt)
+  d$absent <- apply(cnt, 1, function(v) any(v == 0))
+  d$carriers <- apply(cnt, 1, function(v) paste(sprintf("%s %d/8", names(CELL_COLS), v), collapse = " · "))
+  d$lfc <- fit$coef[match(d$taxon, fit$taxon)]
+  d$q   <- fit$q[match(d$taxon, fit$taxon)]
+  d$robust <- fit$robust[match(d$taxon, fit$taxon)]
   d$tested <- d$taxon %in% fit$taxon
-  lim <- max(abs(d$lfc), na.rm = TRUE)
+  if (any(d$tested & d$absent)) stop("a taxon absent from a group has an interaction estimate")
+  lim <- colour_limit(d$lfc)
   if (GENUS_ONLY) d <- d[vapply(d$taxon, genus_or_above, logical(1)), ]
   tr <- build_tree(d, key); row <- tr$row
 
   tip <- !is.na(row)
   est <- tip & d$tested[row] & !is.na(d$lfc[row])
   ht_colour <- rep(INTERNAL_INK, length(tr$ids))
-  ht_colour[est] <- format(round(d$lfc[row[est]], 4), scientific = FALSE, trim = TRUE)
+  ht_colour[est] <- format(round(clip(d$lfc[row[est]], lim), 4), scientific = FALSE, trim = TRUE)
   ht_colour[tip & !d$tested[row]] <- NO_ESTIMATE_INK
   hit <- est & !is.na(d$q[row]) & d$q[row] < ALPHA
-  sz <- tip & !d$tested[row]
+  rob <- hit & d$robust[row]; fra <- hit & !d$robust[row]
+  sz <- tip & d$absent[row]
   ht_label <- rep(NA_character_, length(tr$ids))       # names go in the key panel
 
   tip_size <- NULL; fixed_r <- NULL
@@ -425,27 +448,27 @@ draw_interaction <- function(sized = TRUE) {
   } else {
     p <- draw_tree(tr, ht_label, ht_colour, INTERACTION_RAMP, lim)
   }
-  p <- add_rings(p, list(hit = tr$ids[hit], sz = tr$ids[sz]), fixed_r = fixed_r, styles =
-                 list(hit = list(lty = "solid", radius = 1.45, text = sprintf("abundance interaction q < %.2f (ANCOM-BC2), fails the sensitivity check", ALPHA)),
-                      sz = list(lty = "11", radius = 1.75, text = "structural zero: absent from a whole group, not tested")))
+  p <- add_rings(p, list(robust = tr$ids[rob], fragile = tr$ids[fra], sz = tr$ids[sz]), fixed_r = fixed_r, styles =
+                 c(RING_STYLES, list(sz = list(lty = "11", radius = 1.75, text = "structural zero: absent from a whole group, not tested"))))
   if (sized)
     p <- add_size_key(p, geom, size_of, c(min(d$mice), 16, n_all),
                       sprintf("tip size: mice carrying the taxon, of %d", n_all))
   p <- add_colourbar(p, INTERACTION_RAMP, lim,
-                     "Interaction (ANCOM-BC2, log2)   irradiation raises it more on Control ←  → more on SCFAs")
+                     sprintf("Interaction (MaAsLin3, log2; ends hold everything beyond ±%g)   irradiation raises it more on Control ←  → more on SCFAs", lim))
   keys <- assign_keys(p, list(
     list(tids = tr$ids[hit], name = "hit", keys = "number",
-         header = sprintf("Abundance interaction q < %.2f, fails the sensitivity check (solid ring) · log2", ALPHA),
+         header = sprintf("Abundance interaction q < %.2f (solid ring: holds without any one mouse; dashed: does not) · log2", ALPHA),
          text = sprintf("%s   %s", tr$label[row[hit]], sub("-", "\u2212", sprintf("%+.2f", d$lfc[row[hit]])))),
     list(tids = tr$ids[sz], name = "sz", keys = "letter",
          header = "Structural zero, not tested (dotted ring) · mice carrying it per group",
          text = sprintf("%s   %s", tr$label[row[sz]], d$carriers[row[sz]]))))
-  n_tips <- sum(tip); n_est <- sum(est); n_none <- sum(tip & !d$tested[row])
+  n_tips <- sum(tip); n_est <- sum(est); n_none <- sum(tip & !d$tested[row]); n_sparse <- n_none - sum(sz)
   view <- if (GENUS_ONLY) "genus-level names only · " else ""
   name <- save_tree(p, keys, key, "Does radiation's effect differ between diets?",
-    sprintf("%s%s · %d tips: %d coloured by the ANCOM-BC2 interaction, %d grey-brown (absent from a whole group, no abundance estimate) · pale nodes: ranks above the tips\nkeyed: %d at q < %.2f (none passes the sensitivity check), %d structural zeros (dotted, untested)",
-            view, DB, n_tips, n_est, n_none, sum(hit), ALPHA, sum(sz)),
-    data.frame(tips = n_tips, estimated = n_est, no_estimate = n_none, q_hits = sum(hit), lfc_limit = lim,
+    sprintf("%s%s · %d tips: %d coloured by the MaAsLin3 interaction, %d grey-brown (no abundance estimate: %d absent from a whole group, %d too sparse to fit) · pale nodes: ranks above the tips\nkeyed: %d at q < %.2f (%d hold without any one mouse), %d structural zeros (dotted, untested)",
+            view, DB, n_tips, n_est, n_none, sum(sz), n_sparse, sum(hit), ALPHA, sum(rob), sum(sz)),
+    data.frame(tips = n_tips, estimated = n_est, no_estimate = n_none, sparse = n_sparse, q_hits = sum(hit),
+               robust_hits = sum(rob), lfc_limit = lim,
                min_mice = min(d$mice[row[tip]]), max_mice = max(d$mice[row[tip]]),
                hits_in_all_mice = sum(d$mice[row[hit]] == n_all)),
     key_extra = if (sum(sz)) max(0, (max(nchar(d$carriers[row[sz]]) + nchar(tr$label[row[sz]])) - 80) * 0.075) else 0)

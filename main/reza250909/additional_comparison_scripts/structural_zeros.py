@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Presence/absence tests for the report's structural-zero taxa.
 
-A structural zero, in ANCOM-BC2's sense, is a taxon with zero counts in every
-sample of a group; verify_structural_zeros.R (removed 2026-10-06, in git history)
-checked that the report's <STEM>_untestable_absent_from_a_cell.tsv is exactly
-ancombc2's own list. The
-package declares such a taxon differentially abundant between that group and
-any group where it occurs, without a test. This adds one: for every contrast in
+A structural zero is a taxon with zero counts in every sample of a group. The
+taxa are those MaAsLin3 is given (seen in >= 4 mice, run_maaslin3_rows.R), split
+by presence in its rows table: seen in every group, or absent from at least one
+(taxon_lists()). Until 2026-11-17 the split came from ANCOM-BC2's own lists,
+which it matches. Such a taxon has no abundance change to estimate between that
+group and any group where it occurs. For every contrast in
 the report's DA table and every structural-zero taxon absent from one side of
 it and seen on the other, an exact test of presence counts.
 
@@ -18,7 +18,8 @@ q is Benjamini-Hochberg over every (taxon, contrast) test in the report, one
 family. Each row also gives the taxon's share of reads in the mice that carry it
 (median, min, max, in percent of that mouse's unrarefied reads), which the test
 does not use. Presence is recomputed from the counts and checked against the
-untestable table.
+MaAsLin3 rows table. The report shows the descriptive columns only; the
+tests are no longer quoted (2026-10-01).
 
 Writes tables/<STEM>_structural_zeros.tsv, one row per test, and prints one
 summary line per contrast, which check_report.py compares with the report. Also
@@ -43,7 +44,8 @@ STUDY_DIR = os.path.dirname(THIS_DIR)
 OUT_DIR = os.path.join(STUDY_DIR, "comparison-Diet-x-Radiation-factorial")
 META = os.path.join(OUT_DIR, "metadata_factorial.tsv")
 META_FILTER = None
-STEM = "ANCOMBC2_factorial_Greengenes2"
+STEM = "presence_factorial_Greengenes2"   # was ANCOMBC2_factorial_Greengenes2 (outputs kept)
+MAASLIN3_ROWS = "maaslin3/MaAsLin3_factorial_Greengenes2_min4_median_rows.tsv"
 PAIR_BY = None              # metadata column naming the animal, when contrasts are paired
 # (question, label, first-named group, second group), as the DA table words them
 CONTRASTS = [
@@ -102,15 +104,27 @@ def share(vals):
     return med if len(vals) == 1 else f"{med} ({pct_str(min(vals))}–{pct_str(max(vals))}%)"
 
 
+def taxon_lists():
+    """(seen in every group, absent from a group): the taxa MaAsLin3 is given, with
+    mice carrying each per group (columns "<Group> (n=8)")."""
+    r = pd.read_csv(os.path.join(TAB_DIR, MAASLIN3_ROWS), sep="\t", keep_default_na=False)
+    r = r[(r.model == "abundance") & (r.row == r.row.iloc[0])]
+    cells = {"Control": "n_Control_None", "IR": "n_Control_IR", "SCFAs": "n_SCFAs_None", "SCFAs+IR": "n_SCFAs_IR"}
+    d = pd.DataFrame({"taxon": r.taxon.values, **{f"{g} (n=8)": r[c].values for g, c in cells.items()}})
+    d["n_samples"] = d[[f"{g} (n=8)" for g in cells]].sum(axis=1)
+    absent = (d[[f"{g} (n=8)" for g in cells]] == 0).any(axis=1)
+    return d[~absent].reset_index(drop=True), d[absent].reset_index(drop=True)
+
+
 def tests():
     meta, pct = abundance()
     pres = pct > 0
-    un = pd.read_csv(os.path.join(TAB_DIR, f"{STEM}_untestable_absent_from_a_cell.tsv"), sep="\t")
+    un = taxon_lists()[1]
     cols = {c.split(" (n=")[0]: c for c in un.columns if "(n=" in c}
     for g, c in cols.items():
         got = pres.loc[un.taxon, meta.index[meta.Group == g]].sum(axis=1).values
         if not np.array_equal(got, un[c].values):
-            raise SystemExit(f"presence in {g} disagrees with the untestable table")
+            raise SystemExit(f"presence in {g} disagrees with the MaAsLin3 rows table")
     out = []
     for q, label, a, b in CONTRASTS:
         sa, sb = meta.index[meta.Group == a], meta.index[meta.Group == b]
@@ -168,8 +182,7 @@ def descriptives():
     each mouse carries, by cell; <STEM>_untestable_shares.tsv, each mouse's
     share of reads in the untestable taxa and its largest one."""
     meta, pct = abundance()
-    tested = pd.read_csv(os.path.join(TAB_DIR, f"{STEM}.tsv"), sep="\t").taxon
-    un = pd.read_csv(os.path.join(TAB_DIR, f"{STEM}_untestable_absent_from_a_cell.tsv"), sep="\t").taxon
+    tested, un = (d.taxon for d in taxon_lists())
     present = (pct.loc[pd.concat([tested, un])] > 0).sum()
     meta = meta.sort_values("PrimaryOrder", kind="stable")   # rows in the report's group order
     by = present[meta.index].groupby([meta.Group, meta.Diet, meta.Radiation], sort=False)

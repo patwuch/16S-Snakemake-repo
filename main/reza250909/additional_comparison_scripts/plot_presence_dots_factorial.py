@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Clustered dot map of presence and abundance by group, as in ahmad260430's factorial report.
 
-Rows are the 135 taxa the DA section covers: the 104 ANCOM-BC2 tests (tables/<STEM>.tsv) and the
-31 structural zeros (<STEM>_untestable_absent_from_a_cell.tsv). Columns are the four groups, each
+Rows are the 135 taxa the DA section covers: the 104 seen in every group and the
+31 structural zeros (structural_zeros.taxon_lists(), from the MaAsLin3 rows table). Columns are the four groups, each
 diet's unirradiated and irradiated groups side by side. Dot size is the number of the group's mice
 that carry the taxon, and the shade is the group's mean share of reads, a mouse without the taxon
 counting as 0; a group with no carrier has no dot. Rows are clustered on presence.
@@ -25,7 +25,7 @@ import pandas as pd  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap, LogNorm  # noqa: E402
 from scipy.cluster.hierarchy import dendrogram, leaves_list, linkage  # noqa: E402
 
-from structural_zeros import META, OUT_DIR, STEM, TAB_DIR, abundance  # noqa: E402
+from structural_zeros import META, OUT_DIR, STEM, TAB_DIR, abundance, taxon_lists  # noqa: E402
 
 GROUPS = ["Control", "IR", "SCFAs", "SCFAs+IR"]   # each diet's radiation pair adjacent
 TEXT_INK, MUTED_INK = "#2b2b28", "#6b6b66"
@@ -141,8 +141,7 @@ def main():
     meta, pct = abundance()
     spec = pd.read_csv(META, sep="\t", index_col=0, keep_default_na=False)[["Group", "PrimaryColor"]].drop_duplicates()
     colors = dict(zip(spec.Group, spec.PrimaryColor))
-    tested = pd.read_csv(os.path.join(TAB_DIR, f"{STEM}.tsv"), sep="\t").taxon
-    untestable = pd.read_csv(os.path.join(TAB_DIR, f"{STEM}_untestable_absent_from_a_cell.tsv"), sep="\t").taxon
+    tested, untestable = (d.taxon for d in taxon_lists())
     if set(tested) & set(untestable):
         raise SystemExit("a taxon is both tested and untestable")
     taxa = list(tested) + list(untestable)

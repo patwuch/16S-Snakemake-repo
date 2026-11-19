@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Forest plot of the Diet x Radiation ANCOM-BC2 interaction coefficient.
+"""Forest plot of the Diet x Radiation interaction coefficient, from MaAsLin3
+(run_maaslin3_rows.R; ANCOM-BC2 until 2026-11-17).
 
 Ported from tisha251224's plot_interaction_forest.py. The interaction term is
 where the factorial fit answers "does irradiation change what the diet does",
 and it gets no `.res`: a difference of differences has no enriched class. A
 forest plot shows each taxon's estimate with its 95% interval against zero.
 
-Two diets make one pair, so one panel, from the default (Control, None)
-reference fit. The refits estimate the same interaction up to sign.
+Two diets make one pair, so one panel. Taxa absent from any of the four
+groups have no interaction estimate and are not drawn.
 
 Usage, inside the qiime2 container:
-    python3 plot_interaction_forest.py [--suffix _minpres12] [--genus-names-only]
+    python3 plot_interaction_forest.py [--suffix _min4_median] [--genus-names-only]
 """
 import argparse
 import math
@@ -23,7 +24,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.lines import Line2D
-from scipy.optimize import brentq
 from scipy.stats import t as t_dist
 
 THIS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -32,11 +32,8 @@ STUDY_DIR = os.path.dirname(THIS_DIR)
 LN2 = math.log(2)
 ALPHA = 0.05
 
-# Panel key -> (fit suffix, coefficient). The hue is the SCFAs group colour
-# from metadata.tsv, which holds contrast on white at mark size.
-PANELS = {
-    "SCFAs vs Control": ("", "DietSCFAs:RadiationIR"),
-}
+# The hue is the SCFAs group colour from metadata.tsv, which holds contrast on
+# white at mark size.
 TREATMENT_HUE = {"SCFAs vs Control": "#E41A1C"}
 NULL_INK = "#9a9a97"
 RULE_INK = "#c9c9c4"
@@ -87,89 +84,47 @@ def axis_labels(lineages):
     return out
 
 
-# Residual df of the factorial fit: 32 samples minus 4 coefficients. ANCOM-BC2's
-# per-taxon df never exceeds it, so it is the fallback when W and p are too close
-# to null to pin df down; such taxa cover zero at any df.
-MAX_DF = 28
+# Parameters of the abundance model: intercept, Diet, Radiation, Diet:Radiation,
+# log10_reads. Each taxon's lm is fitted on the mice carrying it, so its
+# residual df is N_not_zero minus these; maaslin3 tests with that t.
+N_PARAMS = 5
+ROW = "Interaction: SCFAs vs Control"
 
 
-def implied_df(w, p):
-    """The t degrees of freedom at which 2 * P(T > |w|) equals ANCOM-BC2's p."""
-    if not (np.isfinite(w) and np.isfinite(p)) or p >= 0.999 or abs(w) < 0.05:
-        return MAX_DF
-    f = lambda v: 2 * t_dist.sf(abs(w), v) - p
-    lo, hi = 0.05, 1e6
-    if f(lo) * f(hi) > 0:
-        return MAX_DF
-    return brentq(f, lo, hi)
+def load_rows(path):
+    """The interaction row of run_maaslin3_rows.R's table, abundance model, fitted taxa only."""
+    if not os.path.exists(path):
+        raise SystemExit(f"no such table: {path}")
+    d = pd.read_csv(path, sep="\t", keep_default_na=False, na_values=["NA"])
+    d = d[(d.row == ROW) & (d.model == "abundance") & d.p.notna()].copy()
+    if d.empty:
+        raise SystemExit(f"no fitted abundance rows for {ROW!r} in {path}")
+    return d
 
 
-def bh(p):
-    """Benjamini-Hochberg q-values for a 1-D array of p-values (no NaNs)."""
-    p = np.asarray(p, dtype=float)
-    order = np.argsort(p)
-    ranked = p[order] * len(p) / np.arange(1, len(p) + 1)
-    q = np.minimum.accumulate(ranked[::-1])[::-1]
-    out = np.empty_like(q)
-    out[order] = np.minimum(q, 1.0)
-    return out
-
-
-def load_tables(tab_dir, stem):
-    """The fits the panels read from, keyed by fit suffix, all taxa."""
-    tables = {}
-    for fit in {f for f, _c in PANELS.values()}:
-        tsv = os.path.join(tab_dir, f"{stem}{fit}.tsv")
-        if not os.path.exists(tsv):
-            raise SystemExit(f"no such table: {tsv}")
-        tables[fit] = pd.read_csv(tsv, sep="\t")
-    return tables
-
-
-def joint_q(tables):
-    """q-values corrected across every panel at once, {panel: {taxon: q}}.
-
-    One Benjamini-Hochberg pass over every taxon in every panel, the standard
-    the other factorial reports set. With one panel here it equals ANCOM-BC2's
-    own q for the coefficient; kept so the method matches theirs. Computed on
-    all tested taxa, before any genus-level filtering of what is drawn.
-    """
-    rows = [(panel, t, p) for panel, (fit, coef) in PANELS.items()
-            for t, p in zip(tables[fit]["taxon"], tables[fit][f"p_{coef}"]) if pd.notna(p)]
-    q = bh([r[2] for r in rows])
-    out = {panel: {} for panel in PANELS}
-    for (panel, t, _p), qv in zip(rows, q):
-        out[panel][t] = qv
-    return out
-
-
-def coefficient_frame(df, coef, q_override=None):
+def coefficient_frame(d):
     """One row per taxon: estimate, interval, and which of the three states it is in."""
-    lfc, se, q = f"lfc_{coef}", f"se_{coef}", f"q_{coef}"
-    ss = f"passed_ss_{coef}"
     out = pd.DataFrame({
-        "taxon": df["taxon"],
-        "est": pd.to_numeric(df[lfc], errors="coerce") / LN2,
-        "se": pd.to_numeric(df[se], errors="coerce") / LN2,
-        "W": pd.to_numeric(df[f"W_{coef}"], errors="coerce"),
-        "p": pd.to_numeric(df[f"p_{coef}"], errors="coerce"),
-        "q": df["taxon"].map(q_override) if q_override is not None else pd.to_numeric(df[q], errors="coerce"),
-        "ss": df[ss].astype(str).str.upper().eq("TRUE") if ss in df else True,
+        "taxon": d["taxon"].values,
+        "est": d["coef"].values,
+        "se": d["stderr"].values,
+        "p": d["p"].values,
+        "q": d["q"].values,
+        "robust": d["robust"].astype(str).str.upper().eq("TRUE").values,
+        "df": (d["N_not_zero"] - N_PARAMS).values,
     })
-    # ANCOM-BC2 tests W against a t distribution with per-taxon degrees of
-    # freedom (up to 28 here), not a normal, so +/-1.96 SE draws intervals that
-    # clear zero for taxa whose own p is as high as 0.23. Recover each taxon's
-    # df from its W and p and use the matching t quantile, so an interval
-    # excludes zero exactly when ANCOM-BC2's p < 0.05.
-    out["df"] = [implied_df(w, p) for w, p in zip(out.W, out.p)]
     half = t_dist.ppf(0.975, out.df) * out.se
     out["lo"] = out.est - half
     out["hi"] = out.est + half
-    # Three states, in the order the reader should trust them.
+    # With median comparison the test is against the row's median taxon, not
+    # zero, so the interval and p need not agree; the interval is drawn as is.
     out["state"] = "null"
     out.loc[out.p < ALPHA, "state"] = "nominal"
-    out.loc[(out.q < ALPHA) & out.ss, "state"] = "survives"
-    return out.dropna(subset=["est", "se"])
+    out.loc[(out.q < ALPHA) & out.robust, "state"] = "survives"
+    fragile = out[(out.q < ALPHA) & ~out.robust]
+    if len(fragile):
+        raise SystemExit(f"{len(fragile)} q < {ALPHA} calls that are not robust: add a state for them")
+    return out
 
 
 def draw_clip_arrows(ax, frame, coef):
@@ -242,9 +197,8 @@ def draw_panel(ax, frame, coef, show_labels):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dir", default="comparison-Diet-x-Radiation-factorial")
-    ap.add_argument("--prefix", default="ANCOMBC2_factorial_")
     ap.add_argument("--db", default="Greengenes2")
-    ap.add_argument("--suffix", default="", help="prevalence tag, e.g. _minpres12")
+    ap.add_argument("--suffix", default="_min4_median", help="run_maaslin3_rows.R tag")
     ap.add_argument("--note", default="zero = irradiation moves both diets alike · "
                                       "right of zero = irradiation raises the taxon more on SCFAs")
     ap.add_argument("--genus-names-only", action="store_true",
@@ -255,28 +209,18 @@ def main():
     tab_dir = os.path.join(STUDY_DIR, args.dir, "tables")
     fig_dir = os.path.join(STUDY_DIR, args.dir, "figures")
     os.makedirs(fig_dir, exist_ok=True)
-    stem = f"{args.prefix}{args.db}{args.suffix}"
-    tables = load_tables(tab_dir, stem)
-    qj = joint_q(tables)
+    stem = f"MaAsLin3_factorial_{args.db}{args.suffix}"
+    d = load_rows(os.path.join(tab_dir, "maaslin3", f"{stem}_rows.tsv"))
+    n_fitted = len(d)
     if args.genus_names_only:
         # Not a re-test: q-values stay as corrected across every taxon; only rows
         # with a species name are left off the plot.
-        for fit, df in tables.items():
-            named = df["taxon"].map(lambda t: [p for p in str(t).split(";") if p.strip() and not p.strip().endswith("__")])
-            tables[fit] = df[named.map(lambda ps: bool(ps) and not ps[-1].strip().startswith("s__"))].reset_index(drop=True)
-    df = tables[""]
+        named = d["taxon"].map(lambda t: [p for p in str(t).split(";") if p.strip() and not p.strip().endswith("__")])
+        d = d[named.map(lambda ps: bool(ps) and not ps[-1].strip().startswith("s__"))]
     out_stem = f"{stem}_gplus" if args.genus_names_only else stem
-    coefs = list(PANELS)
-
-    frames = {c: coefficient_frame(tables[PANELS[c][0]], PANELS[c][1], qj[c]).set_index("taxon") for c in coefs}
-    # One shared row grid, so a row is the same taxon in both panels and the
-    # reader scans across instead of re-reading names. Ordered by the first
-    # term's estimate; a taxon estimable in only one panel keeps its slot in
-    # the other and simply draws nothing there.
-    union = sorted({t for f in frames.values() for t in f.index})
-    order = list(frames[coefs[0]].est.reindex(union)
-                 .sort_values(ascending=False, na_position="last").index)
-    frames = {c: f.reindex(order).reset_index() for c, f in frames.items()}
+    coefs = list(PANEL_TITLE)
+    frames = {coefs[0]: coefficient_frame(d).sort_values("est", ascending=False).reset_index(drop=True)}
+    order = list(frames[coefs[0]].taxon)
 
     n = len(order)
     fig, axes = plt.subplots(
@@ -307,10 +251,10 @@ def main():
     for ax, coef in zip(axes, coefs):
         draw_clip_arrows(ax, frames[coef], coef)
 
-    fig.suptitle("ANCOM-BC2 interaction coefficients", fontsize=12.5,
+    fig.suptitle("MaAsLin3 interaction coefficients", fontsize=12.5,
                  color=TEXT_INK, y=top_(0.20))
     fig.text(0.5, top_(0.59), f"{args.db} · {'genus-level names only · ' if args.genus_names_only else ''}"
-             f"95% CI from ANCOM-BC2's own t test · q = BH across taxa · {args.note}", ha="center", fontsize=8, color=MUTED_INK)
+             f"95% CI on each taxon's lm t · q = BH across taxa, against the median taxon · {args.note}", ha="center", fontsize=8, color=MUTED_INK)
     fig.text(0.5, bot_(0.82), "Interaction log2 fold change (95% CI)",
              ha="center", fontsize=9, color=TEXT_INK)
 
@@ -319,22 +263,15 @@ def main():
     null = sum(int((f.state == "null").sum()) for f in frames.values())
     handles = [
         Line2D([], [], marker="o", ls="none", ms=7, mfc=TEXT_INK, mec=TEXT_INK,
-               label=f"survives BH correction, q < {ALPHA} ({survives})"),
+               label=f"q < {ALPHA}, holds without any one mouse ({survives})"),
         Line2D([], [], marker="o", ls="none", ms=5.5, mfc="white", mec=TEXT_INK,
-               mew=1.6, label=f"interval excludes zero, not a corrected hit ({nominal})"),
+               mew=1.6, label=f"raw p < {ALPHA}, not a corrected hit ({nominal})"),
         Line2D([], [], marker="o", ls="none", ms=5.5, mfc=NULL_INK, mec=NULL_INK,
-               label=f"interval covers zero ({null})"),
+               label=f"raw p ≥ {ALPHA} ({null})"),
     ]
     fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False,
                fontsize=7.5, bbox_to_anchor=(0.5, bot_(0.40)),
                labelcolor=MUTED_INK, handletextpad=0.5, columnspacing=1.8)
-
-    dropped = len(df) - len(order)
-    if dropped > 0:
-        shown = "genus-level-named taxa" if args.genus_names_only else "tested taxa"
-        fig.text(0.5, bot_(0.16), f"{dropped} of {len(df)} {shown} have no estimable "
-                 "standard error in any panel and are not shown.",
-                 ha="center", fontsize=7, color=MUTED_INK)
 
     fig.subplots_adjust(top=top_(0.92), bottom=bot_(1.25), left=0.30, right=0.97, wspace=0.10)
 

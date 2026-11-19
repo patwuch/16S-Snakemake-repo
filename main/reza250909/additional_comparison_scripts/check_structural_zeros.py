@@ -74,10 +74,11 @@ def check_heattrees(html, out_dir):
             continue
         rows = [l.rstrip("\n").split("\t") for l in open(side)]
         s = dict(zip(rows[0], rows[1]))
-        # The key list beside the tree must hold exactly the ringed taxa.
+        # The key list beside the tree must hold exactly the ringed taxa: calls and
+        # structural zeros (the interaction tree leaves its too-sparse taxa unringed).
         keyed = s["q_hits"] if "q_hits" in s else s["labelled_hits"]
-        # Panels ring their structural zeros; the interaction tree rings every untested tip.
-        ringed = int(keyed) + int(s.get("no_estimate", s.get("structural_zeros", 0)))
+        unfit = int(s["no_estimate"]) - int(s["sparse"]) if "no_estimate" in s else int(s.get("structural_zeros", 0))
+        ringed = int(keyed) + unfit
         kpath = os.path.join(out_dir, "figures", f"{stem}.keys.tsv")
         nkeys = sum(1 for _ in open(kpath)) - 1 if os.path.exists(kpath) else 0
         if nkeys != ringed:
@@ -97,29 +98,25 @@ def check_heattrees(html, out_dir):
         cap = html[m.end():html.index("</figcaption>", m.end())]
         cap = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", cap))
         if stem.endswith("_interaction"):
-            # Each dotted ring is keyed with its carriers per group, as the untestable table has them.
-            un = pd.read_csv(os.path.join(sz.TAB_DIR, f"{sz.STEM}_untestable_absent_from_a_cell.tsv"), sep="\t")
+            # Each dotted ring is keyed with its carriers per group, as the MaAsLin3 rows table has them.
+            un = sz.taxon_lists()[1]
             cells = [c for c in un.columns if " (n=" in c]
             carriers = {" · ".join(f"{c.split(' (n=')[0]} {v}/{c.split('n=')[1].rstrip(')')}" for c, v in zip(cells, r))
                         for r in un[cells].itertuples(index=False)}
             got = [l.rstrip("\n").split("\t")[2].rsplit("   ", 1)[1] for l in list(open(kpath))[1:] if l.split("\t")[1] == "sz"]
-            if len(got) != int(s["no_estimate"]) or not set(got) <= carriers:
-                misses.append(f"{stem}: dotted-ring key entries differ from the untestable table")
+            if len(got) != unfit or not set(got) <= carriers:
+                misses.append(f"{stem}: dotted-ring key entries differ from the structural-zero list")
             if "_gplus_" in stem:
                 want = [f"limited to the {s['tips']} tips", f"{s['estimated']} with an abundance estimate",
-                        f"{s['q_hits']} at q &lt; 0.05", f"{s['no_estimate']} structural zeros with their carriers"]
+                        f"{s['q_hits']} call", f"{unfit} structural zeros with their carriers",
+                        f"{s['sparse']} taxon too sparse" if s["sparse"] == "1" else f"{s['sparse']} taxa too sparse"]
             else:
-                # Tip size: mice carrying the taxon. The caption's ranges, recounted from the tables.
-                ix = pd.read_csv(os.path.join(sz.TAB_DIR, "DA_interaction_intersection_Greengenes2.tsv"), sep="\t")
-                hits = 32 - ix.n_zero_mice[ix.ancombc2_q < 0.05]
-                part = hits[hits < 32]
-                want = [f"Each of the {s['estimated']} taxa seen in every group", f"The {s['no_estimate']} taxa absent",
-                        f"the {s['q_hits']} taxa at q &lt; 0.05", f"{s['tips']} tips in all",
-                        f"from {s['min_mice']} to {s['max_mice']} (key at the bottom right)",
-                        f"(32 mice) are carried by only {part.min()} to {part.max()}",
-                        f"and the structural zeros by {un.n_samples.min()} to {un.n_samples.max()}"]
-                if int(s["hits_in_all_mice"]) != 1 or (hits == 32).sum() != 1:
-                    misses.append(f"{stem}: caption says one hit is in all 32 mice; the tables give {(hits == 32).sum()}")
+                want = [f"Each of the {s['estimated']} taxa with an estimate", f"The other {s['no_estimate']} are",
+                        f"the {unfit} absent from at least one whole group", f"{s['sparse']} seen in every group but in one or two mice",
+                        f"{s['tips']} tips in all", f"from {s['min_mice']} to {s['max_mice']} (key at the bottom right)",
+                        f"the structural zeros are carried by {un.n_samples.min()} to {un.n_samples.max()}"]
+                if int(s["hits_in_all_mice"]) != int(s["q_hits"]):
+                    misses.append(f"{stem}: caption says the call is in all 32 mice; the sidecar disagrees")
             for w in want:
                 if w not in cap:
                     misses.append(f"{stem}: caption lacks '{w}' from its sidecar")
@@ -130,10 +127,11 @@ def check_heattrees(html, out_dir):
         noun = "taxon" if int(s["structural_zeros"]) == 1 else "taxa"
         if f"Also drawn: {s['structural_zeros']} structural-zero {noun}, seen in one group only ({where})" not in cap:
             misses.append(f"{stem}: caption structural zeros do not match its sidecar ({s['structural_zeros']}; {where})")
+        hits = "none at q &lt; 0.05" if s["labelled_hits"] == "0" else f"{s['labelled_hits']} at q &lt; 0.05"
         if "_gplus_" in stem:
-            want = [f"limited to the {s['tips']} tips", f"{s['labelled_hits']} reach q &lt; 0.05"]
+            want = [f"limited to the {s['tips']} tips"]
         else:
-            want = [f"{s['labelled_hits']} taxa reach q &lt; 0.05", f"{s['tips']} tips in all"]
+            want = [f"{int(s['tips']) - int(s['structural_zeros'])} taxa tested, {hits}", f"{s['tips']} tips in all"]
         for w in want:
             if w not in cap:
                 misses.append(f"{stem}: caption lacks '{w}' from its sidecar")
