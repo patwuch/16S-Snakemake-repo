@@ -9,9 +9,11 @@ including the Day25 colon set, whose axes would distort a Day17-only picture.
 
 Produces four figures, each as paired .svg + .png:
   1. alpha    - per-metric boxplots across the 3x2 design
-  2. beta     - PCoA per distance metric, points with per-group ellipses
+  2. beta     - PCoA per distance metric, points with per-group ellipses and
+                the PERMANOVA terms plus the six-group PERMDISP check under each panel
   3. permanova_r2 - PERMANOVA R2 per term, stacked per metric
-  4. dispersion - betadisper distance-to-centroid per cell
+  4. dispersion - betadisper distance-to-centroid per cell, with PERMDISP across
+                  the six cells and by factorial term
 
 Usage (from anywhere), inside the qiime2 container:
     python3 F04b_plot_diversity_factorial.py [--timepoint Day17]
@@ -27,7 +29,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
+from matplotlib.offsetbox import AnchoredOffsetbox, HPacker, TextArea, VPacker
 from matplotlib.patches import Ellipse
 from skbio.stats.ordination import pcoa
 from skbio import DistanceMatrix
@@ -96,6 +100,51 @@ def save(fig, stem):
     plt.close(fig)
 
 
+# Each stats box marks the result that matters for its figure's question. On the
+# PCoA, "nice" is dark green: a PERMANOVA p or q below 0.05 (the groups differ in
+# location), a PERMDISP p or q at or above it (no spread difference to explain that
+# away). On the dispersion figure spread is the question, so a significant q is
+# the finding: bold, starred.
+NICE = "#006400"
+SEGMENT_STYLE = {None: dict(color="black", weight="normal"), "nice": dict(color=NICE, weight="bold"),
+                 "sig": dict(color="black", weight="bold")}
+
+
+def fmt_p(v):
+    return f"{v:.2f}" if v >= 0.1 else (f"{v:.3f}" if v >= 0.001 else f"{v:.1g}")
+
+
+def pq_parts(p, q, permanova):
+    """p and q as stats-box segments, each dark green when it is the nice outcome."""
+    nice = (lambda v: v < 0.05) if permanova else (lambda v: v >= 0.05)
+    style = lambda v: "nice" if nice(v) else None
+    return [(f"p={fmt_p(p):<7}", style(p)), ("  ", None), (f"q={fmt_p(q)}", style(q))]
+
+
+def stat_box(ax, lines, y=-0.13, loc="upper center", x=0.5):
+    """Monospace box anchored to an axes (by default under it); each line is a list
+    of (text, style) segments, style a SEGMENT_STYLE key."""
+    rows = [HPacker(children=[TextArea(t, textprops=dict(family="monospace", fontsize=8, **SEGMENT_STYLE[st]))
+                              for t, st in segs], pad=0, sep=0) for segs in lines]
+    box = AnchoredOffsetbox(loc=loc, child=VPacker(children=rows, pad=0, sep=2, align="left"),
+                            bbox_to_anchor=(x, y), bbox_transform=ax.transAxes,
+                            frameon=True, pad=0.4, borderpad=0)
+    box.patch.set(boxstyle="round,pad=0.3", fc="white", ec="0.7")
+    ax.add_artist(box)
+
+
+def group_ellipse(ax, x, y, color):
+    """One-SD covariance ellipse, for visual grouping only: from four points it is
+    not a confidence region, and the reports say so."""
+    if len(x) < 3:
+        return
+    vals, vecs = np.linalg.eigh(np.cov(x, y))
+    theta = np.degrees(np.arctan2(vecs[1, -1], vecs[0, -1]))
+    w, h = 2 * np.sqrt(np.maximum(vals[::-1], 0))
+    ax.add_patch(Ellipse((np.mean(x), np.mean(y)), w, h, angle=theta, facecolor=to_rgba(color, 0.12),
+                         edgecolor=color, linestyle="--", linewidth=1.0, zorder=1))
+
+
 def stat_label(stats, analysis, metric, db, term):
     row = stats[(stats.analysis == analysis) & (stats.metric == metric)
                 & (stats.db == db) & (stats.term == term)]
@@ -143,8 +192,48 @@ def plot_alpha(alpha, stats, suffix, order, colors, cell):
     save(fig, f"diversity_alpha{suffix}")
 
 
-def plot_beta(meta, suffix, order, colors, cell):
-    fig, axes = plt.subplots(2, 2, figsize=(12, 10))
+def stat_row(stats, analysis, metric, db, term):
+    return stats[(stats.analysis == analysis) & (stats.metric == metric)
+                 & (stats.db == db) & (stats.term == term)].iloc[0]
+
+
+# PERMDISP across the six cells, then the factorial model fitted to the same
+# distance-to-cell-centroid values the dispersion figure plots.
+DISP_ROWS = [("beta_dispersion", "Cell", "six groups"),
+             ("beta_dispersion_factorial", "Treatment", "Treatment"),
+             ("beta_dispersion_factorial", "Radiation", "Radiation"),
+             ("beta_dispersion_factorial", "Treatment:Radiation", "Interaction")]
+
+
+def beta_stat_lines(stats, metric, db):
+    """PERMANOVA terms, then the one PERMDISP test they rely on: equal spread across
+    the six cells whose centres the PERMANOVA compares. The by-factor PERMDISP terms
+    sit on the dispersion figure, where they describe what is plotted; here their
+    names would read as a per-term check they are not."""
+    lines = []
+    for i, term in enumerate(("Treatment", "Radiation", "Treatment:Radiation")):
+        r = stat_row(stats, "beta_permanova", metric, db, term)
+        lines.append([(f"{'PERMANOVA' if i == 0 else '':<11}{TERM_LABELS[term]:<13}"
+                       f"F={r.statistic:<6.2f}R²={r.effect * 100:>3.0f}%  ", None)]
+                     + pq_parts(r.p_raw, r.p_BH, permanova=True))
+    r = stat_row(stats, "beta_dispersion", metric, db, "Cell")
+    lines.append([(f"{'PERMDISP':<11}{'six groups':<13}{'':<17}", None)]
+                 + pq_parts(r.p_raw, r.p_BH, permanova=False))
+    return lines
+
+
+def disp_stat_lines(stats, metric, db):
+    lines = []
+    for analysis, term, label in DISP_ROWS:
+        r = stat_row(stats, analysis, metric, db, term)
+        sig = r.p_BH < 0.05
+        lines.append([(f"{label:<13}p={fmt_p(r.p_raw):<7}  ", None),
+                      (f"q={fmt_p(r.p_BH)}{'*' if sig else ''}", "sig" if sig else None)])
+    return lines
+
+
+def plot_beta(meta, stats, suffix, order, colors, cell):
+    fig, axes = plt.subplots(2, 2, figsize=(12, 13))
     for ax, (metric, db, fname, label) in zip(axes.ravel(), BETA_PANELS):
         qza = os.path.join(CORE, fname)
         if not os.path.exists(qza):
@@ -168,31 +257,23 @@ def plot_beta(meta, suffix, order, colors, cell):
                 ax.scatter(sel.PC1, sel.PC2, c=colors[cell[(treatment, rad)]],
                            marker=RAD_MARKERS[rad], s=95, alpha=0.9,
                            edgecolor="black", linewidth=0.6, zorder=3)
-                # Visual grouping only. A covariance ellipse from four points is not
-                # a confidence region, and the report says so.
-                if len(sel) >= 3:
-                    cov = np.cov(sel.PC1, sel.PC2)
-                    vals, vecs = np.linalg.eigh(cov)
-                    theta = np.degrees(np.arctan2(vecs[1, -1], vecs[0, -1]))
-                    w, h = 2 * np.sqrt(np.maximum(vals[::-1], 0))
-                    shade = colors[cell[(treatment, rad)]]
-                    ax.add_patch(Ellipse((sel.PC1.mean(), sel.PC2.mean()), w, h,
-                                         angle=theta, facecolor=shade, alpha=0.10,
-                                         edgecolor=shade, linestyle="--", linewidth=1.0,
-                                         zorder=1))
+                group_ellipse(ax, sel.PC1, sel.PC2, colors[cell[(treatment, rad)]])
         ax.set_title(label, fontsize=11, weight="bold")
         ax.set_xlabel(f"PC1 ({ve.iloc[0]:.1f}%)")
         ax.set_ylabel(f"PC2 ({ve.iloc[1]:.1f}%)")
+        # The tests run on the full distance matrix, not on these two axes.
+        stat_box(ax, beta_stat_lines(stats, metric, db))
 
     handles = [Line2D([], [], marker=RAD_MARKERS[r], ls="", mfc=colors[cell[(d, r)]],
                       mec="black", ms=9, label=cell[(d, r)])
                for d in TREATMENT_ORDER for r in RAD_ORDER]
     handles.sort(key=lambda h: order.index(h.get_label()))
-    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=10)
-    # Deliberately bare: the report reads this plot on its own first, then brings
-    # in PERMANOVA and PERMDISP, which run on the full distance matrix, not on these axes.
-    fig.suptitle("Beta diversity, PCoA (first two axes)", fontsize=12)
-    fig.tight_layout(rect=[0, 0.07, 1, 0.93])
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=10,
+               bbox_to_anchor=(0.5, -0.02))
+    fig.suptitle("Beta diversity, PCoA (first two axes), with PERMANOVA and PERMDISP on the full distance matrix\n"
+                 "dark green: PERMANOVA p or q < 0.05 (location differs); PERMDISP p or q ≥ 0.05 (spread does not)",
+                 fontsize=12)
+    fig.tight_layout(rect=[0, 0.02, 1, 0.95], h_pad=3)
     save(fig, f"diversity_beta_pcoa{suffix}")
 
 
@@ -266,13 +347,12 @@ def plot_dispersion(disp, stats, suffix, order, colors, cell):
         ax.tick_params(axis="x", rotation=35)
         for lbl in ax.get_xticklabels():
             lbl.set_ha("right")
-        ax.text(0.02, 0.97, stat_label(stats, "beta_dispersion", metric, db, "Cell"),
-                transform=ax.transAxes, fontsize=8, va="top", ha="left",
-                family="monospace",
-                bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="0.7", alpha=0.85))
+        # Headroom so the stats box sits above the data.
+        ax.set_ylim(0, d.distance.max() * 1.6)
+        stat_box(ax, disp_stat_lines(stats, metric, db), loc="upper left", x=0.02, y=0.97)
     fig.suptitle("Within-cell dispersion (PERMDISP distance to centroid)\n"
-                 "spread, not location: tests whether a PERMANOVA result could be a "
-                 "variance difference rather than a centroid shift", fontsize=12)
+                 "spread, not location: across the six groups, then by factor on the same distances; "
+                 "* bold: q < 0.05 (spread differs)", fontsize=12)
     fig.tight_layout(rect=[0, 0, 1, 0.92])
     save(fig, f"diversity_dispersion{suffix}")
 
@@ -305,7 +385,7 @@ def main():
 
     print(f"[plot] {len(meta)} samples, {stats.metric.nunique()} metrics")
     plot_alpha(alpha, stats, suffix, order, colors, cell)
-    plot_beta(meta, suffix, order, colors, cell)
+    plot_beta(meta, stats, suffix, order, colors, cell)
     plot_permanova_r2(stats, suffix)
     plot_dispersion(disp, stats, suffix, order, colors, cell)
 

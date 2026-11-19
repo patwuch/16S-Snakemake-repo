@@ -6,7 +6,8 @@ each arm's eight samples rather than subset from the stored 32-sample
 ordination, whose axes were fitted with every other arm in the matrix.
 
 Produces, each as .svg + .png in comparison-day17-day25/figures:
-  diversity_day17day25_beta_pcoa        - 2 arms x 4 metrics, each mouse's two samples joined
+  diversity_day17day25_beta_pcoa        - 2 arms x 4 metrics, each mouse's two samples joined,
+                                          an ellipse per timepoint, PERMANOVA and PERMDISP below
   diversity_day17day25_permanova_r2     - Timepoint R2 per arm and metric
   diversity_day17day25_dispersion       - distance to timepoint median, one panel per metric
 
@@ -23,6 +24,13 @@ from matplotlib.lines import Line2D
 from qiime2 import Artifact
 from skbio import DistanceMatrix
 from skbio.stats.ordination import pcoa
+
+import sys  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
+from numbered import load  # noqa: E402
+
+_f04b = load("F04b")
+group_ellipse, pq_parts, stat_box = _f04b.group_ellipse, _f04b.pq_parts, _f04b.stat_box
 
 THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 STUDY_DIR = os.path.dirname(os.path.dirname(THIS_DIR))
@@ -62,11 +70,11 @@ def day_handles():
             for d in DAY_ORDER] + [Line2D([], [], color=PAIR_INK, lw=0.9, label="same mouse")]
 
 
-def plot_pcoa(metas):
-    fig, axes = plt.subplots(2, 4, figsize=(17, 8.6))
+def plot_pcoa(metas, beta):
+    fig, axes = plt.subplots(2, 4, figsize=(17, 10.8))
     for row, (arm, slug) in enumerate(ARMS):
         md = metas[slug]
-        for ax, (_m, _db, fname, label) in zip(axes[row], METRICS):
+        for ax, (metric, db, fname, label) in zip(axes[row], METRICS):
             dm = Artifact.load(os.path.join(CORE, fname)).view(DistanceMatrix).filter(md.index.tolist())
             ordn = pcoa(dm)
             d = md.loc[list(dm.ids)].copy()
@@ -77,14 +85,24 @@ def plot_pcoa(metas):
                 sel = d[d.Timepoint == day]
                 ax.scatter(sel.PC1, sel.PC2, c=DAY_COLORS[day], s=80, edgecolor="black",
                            linewidth=0.6, zorder=3)
+                group_ellipse(ax, sel.PC1, sel.PC2, DAY_COLORS[day])
             ve = ordn.proportion_explained.iloc[:2] * 100
             ax.set_xlabel(f"PC1 ({ve.iloc[0]:.0f}%)", fontsize=9)
             ax.set_ylabel(f"PC2 ({ve.iloc[1]:.0f}%)", fontsize=9)
             ax.set_title(f"{arm} · {label}", fontsize=10.5, weight="bold")
             ax.tick_params(labelsize=7.5)
-    fig.legend(handles=day_handles(), loc="lower center", ncol=3, frameon=False, fontsize=10)
-    fig.suptitle("Beta diversity, PCoA fitted on each arm's eight samples (first two axes)", fontsize=12)
-    fig.tight_layout(rect=[0, 0.05, 1, 0.95])
+            # The tests run on the full distance matrix, not on these two axes.
+            r = beta[(beta.arm == arm) & (beta.metric == metric) & (beta.db == db)].iloc[0]
+            stat_box(ax, [[(f"PERMANOVA F={r.pseudo_F:<5.2f} R²={r.R2 * 100:>2.0f}%  ", None)]
+                          + pq_parts(r.permanova_p, r.permanova_q, permanova=True),
+                          [(f"PERMDISP{'':<20}", None)]
+                          + pq_parts(r.permdisp_p, r.permdisp_q, permanova=False)], y=-0.16)
+    fig.legend(handles=day_handles(), loc="lower center", ncol=3, frameon=False, fontsize=10,
+               bbox_to_anchor=(0.5, -0.02))
+    fig.suptitle("Beta diversity, PCoA fitted on each arm's eight samples (first two axes), with PERMANOVA "
+                 "and PERMDISP on the full distance matrix\ndark green: PERMANOVA p or q < 0.05 (location "
+                 "differs); PERMDISP p or q ≥ 0.05 (spread does not)", fontsize=12)
+    fig.tight_layout(rect=[0, 0.02, 1, 0.95], h_pad=7)
     save(fig, "diversity_day17day25_beta_pcoa")
 
 
@@ -167,7 +185,7 @@ def main():
         metas[slug] = md
     beta = pd.read_csv(os.path.join(TAB_DIR, "diversity_day17day25_beta_stats.tsv"), sep="\t")
     disp = pd.read_csv(os.path.join(TAB_DIR, "diversity_day17day25_dispersion_distances.tsv"), sep="\t")
-    plot_pcoa(metas)
+    plot_pcoa(metas, beta)
     plot_r2(beta)
     plot_dispersion(disp, beta)
 
