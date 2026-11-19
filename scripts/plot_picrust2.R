@@ -177,7 +177,10 @@ generate_plot <- function(file_path, category_label, metadata_path,
     geom_tile() +
     scale_y_discrete(labels = label_lookup) +
     scale_fill_gradient2(low = "#3B4CC0", mid = "grey95", high = "#B40426",
-                         midpoint = 0, name = sprintf("Row z-score\n(%s)", transform)) +
+                         midpoint = 0, name = sprintf("Row z-score\n(%s)", transform),
+                         # vector bar: the raster one is composited in Cairo SVG,
+                         # which cairosvg (report PDF) renders as solid black
+                         guide = guide_colourbar(raster = FALSE)) +
     theme_minimal() +
     theme(
       axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 8),
@@ -208,7 +211,7 @@ generate_plot <- function(file_path, category_label, metadata_path,
 #           ec_svg      = "results/picrust2_EC.svg",
 #           ec_png      = "results/picrust2_EC.png"
 #       params:
-#           top_n = 30, transform = "clr", sample_order = "Order",
+#           top_n = 30, transform = "clr", sample_order = "alpha",
 #           width = 12, height = 10, dpi = 300
 #       script: "picrust2_heatmaps.R"
 # ---------------------------------------------------------------------------
@@ -216,7 +219,7 @@ if (exists("snakemake")) {
 
   top_n        <- snakemake@params[["top_n"]];        if (is.null(top_n))        top_n        <- 30
   transform    <- snakemake@params[["transform"]];    if (is.null(transform))    transform    <- "clr"
-  sample_order <- snakemake@params[["sample_order"]]; if (is.null(sample_order)) sample_order <- "Order"
+  sample_order <- snakemake@params[["sample_order"]]; if (is.null(sample_order)) sample_order <- "alpha"
   width        <- snakemake@params[["width"]];        if (is.null(width))        width        <- 12
   height       <- snakemake@params[["height"]];       if (is.null(height))       height       <- 10
   dpi          <- snakemake@params[["dpi"]];          if (is.null(dpi))          dpi          <- 300

@@ -634,7 +634,7 @@ report_plot_inputs = (
     + list(alpha_metric_outputs)
     + list(beta_metric_outputs)
     + differential_abundance_outputs
-    + picrust2_outputs
+    + [p for p in picrust2_outputs if p.endswith(".svg")]  # PNGs would duplicate each heatmap
 )
 
 visualisations_pdf_output = str(STUDY_DIR / "visualisations_report.pdf")
