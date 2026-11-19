@@ -11,12 +11,15 @@ show-failed-logs: true
 # default is 1 thread). Rules that declare their own mem_mb/threads
 # (e.g. rules/Silva138.smk's SEPP rule) override this as usual.
 #
-# runtime=1440 (24h): the original 60-minute default killed a real
-# TGS_dada2 run mid-denoising with SLURM's TIME_LIMIT (it has no runtime:
-# of its own, so it silently inherited this default) 
+# runtime=60*attempt: the original flat 60-minute default killed a real
+# TGS_dada2 run mid-denoising, back when it had no runtime: of its own. The
+# long rules (TGS/NGS_dada2, Silva138_phylogeny, picrust2_run) now declare
+# their own; every other rule finished within 5 min across 147 jobs (Nov
+# 2026 sacct). A short limit is what lets sched/backfill slot these quick
+# jobs in while a big one waits for cores; the retry gets 120 min.
 default-resources:
   mem_mb: 4000
-  runtime: 1440
+  runtime: "60*attempt"
   slurm_partition: main
   slurm_account: clhm
 

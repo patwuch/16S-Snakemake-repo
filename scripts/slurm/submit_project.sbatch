@@ -85,6 +85,12 @@ PROJECT_NAME="$(basename "$CONFIGFILE" .yaml)"
 # independently of N_THREADS specifically because its memory usage DOES
 # scale with thread count (one heavy worker per thread, already near its
 # mem_mb=24000 ceiling there) -- leave that one alone.
+#
+# --max-threads 12: the node has 14 cores and this driver job holds one for
+# the whole run, so a rule asking for N_THREADS=14 sits PENDING (Resources)
+# forever (lin260819's cutadapt did, for 3h). 12 also leaves a core for a
+# second project's driver. Configs with N_THREADS <= 12 are unaffected.
 exec snakemake "$TARGET" --workflow-profile profiles/slurm \
     --slurm-jobname-prefix "$PROJECT_NAME" --configfile "$CONFIGFILE" \
+    --max-threads 12 \
     --set-threads TGS_dada2=12 NGS_dada2=12
