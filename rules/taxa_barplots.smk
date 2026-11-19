@@ -20,6 +20,7 @@ rule plot_taxa_barplot:
         database     = "{db}",
         top_n_taxa_shown_on_barplot = top_n_taxa,
         metadata_tsv = metadata_path,
+        region       = region,
     container:
         QIIME_CONTAINER
     resources:

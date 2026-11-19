@@ -26,6 +26,7 @@ output_path_groups      = snakemake.output.plot_groups
 output_path_samples_png = snakemake.output.plot_samples_png
 output_path_groups_png  = snakemake.output.plot_groups_png
 dropped_samples  = set(map(str, snakemake.params.get("dropped_sampleid", [])))
+region           = snakemake.params.region
 
 # ================================
 # CONSTANTS
@@ -43,6 +44,16 @@ OTHER_COLOR = "#E0E0E0"
 # ================================
 # HELPER FUNCTIONS
 # ================================
+
+def _add_region_caveat(fig):
+    """Footnote species barplots from V3-V4 amplicons: ~420 bp rarely separates close species."""
+    if level == "Species" and region == "region_V3V4":
+        fig.text(
+            0.01, -0.01,
+            "Note: V3-V4 amplicons. Species calls may be inaccurate; this short "
+            "hypervariable region often cannot tell closely related species apart.",
+            ha="left", va="top", fontsize=8, style="italic", color="#555555",
+        )
 
 def _natural_sort_key(s):
     """Zero-pad embedded integers so '10' sorts after '5'."""
@@ -260,6 +271,7 @@ ax.legend(
 )
 
 plt.tight_layout()
+_add_region_caveat(fig)
 plt.savefig(output_path_samples, format="svg", bbox_inches="tight")
 plt.savefig(output_path_samples_png, format="png", dpi=300, bbox_inches="tight")
 plt.close()
@@ -323,6 +335,7 @@ ax.legend(
 )
 
 plt.tight_layout()
+_add_region_caveat(fig)
 plt.savefig(output_path_groups, format="svg", bbox_inches="tight")
 plt.savefig(output_path_groups_png, format="png", dpi=300, bbox_inches="tight")
 plt.close()
