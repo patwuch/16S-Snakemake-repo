@@ -11,6 +11,9 @@
 #                             stop unless STUDY_META still has the md5 recorded in META.source
 #   record_metadata META STUDY_META
 #                             archive META under metadata_versions/ and record STUDY_META's md5
+#
+# Logs: when an analysis's env.sh sets LOG_DIR, every command light or heavy runs is also written
+# to LOG_DIR/<script ID>_<label>.log, and run_all.sh writes LOG_DIR/run_all.log. Unset, nothing is logged.
 
 set -euo pipefail
 
@@ -35,7 +38,27 @@ light() {
         return 0
     fi
     echo "   run $label"
-    "$@"
+    _exec "$label" "$@"
+}
+
+# Run CMD. When the analysis sets LOG_DIR, also write its output to LOG_DIR/<ID>_<label>.log,
+# where ID is the numbered script's ID (F02c, S03, ...) found among CMD's arguments. A heavy
+# step that skips leaves its log alone, so the log stays the one from the run that made the outputs.
+_exec() {
+    local label="$1"; shift
+    if [ -z "${LOG_DIR:-}" ]; then
+        "$@"
+        return
+    fi
+    local a id="" slug log
+    for a in "$@"; do
+        if [[ "$(basename -- "$a")" =~ ^([A-Z][0-9][0-9][a-z]?)_ ]]; then id="${BASH_REMATCH[1]}_"; break; fi
+    done
+    slug="$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')"
+    log="$LOG_DIR/$id$slug.log"
+    mkdir -p "$LOG_DIR"
+    { echo "# $(date '+%Y-%m-%d %H:%M:%S')  $label"; echo "# $(printf '%q ' "$@")"; } > "$log"
+    "$@" 2>&1 | tee -a "$log"
 }
 
 heavy() {
@@ -49,7 +72,7 @@ heavy() {
         return 0
     fi
     echo "   run $label"
-    "$@"
+    _exec "$label" "$@"
 }
 
 _fresh() {
@@ -116,9 +139,22 @@ run_steps() {
         bash -c "source '$dir/env.sh' --no-check && record_metadata \"\$META\" \"\$STUDY_META\""
         return
     fi
+    # With LOG_DIR set (and not a dry run), LOG_DIR/run_all.log gets this run's step and skip lines.
+    if [ -n "${LOG_DIR:-}" ] && [ "$DRY_RUN" != 1 ]; then
+        mkdir -p "$LOG_DIR"
+        _run_step_files "$dir" "$from" "$only" 2>&1 | tee "$LOG_DIR/run_all.log"
+    else
+        _run_step_files "$dir" "$from" "$only"
+    fi
+}
+
+_run_step_files() {
+    local dir="$1" from="$2" only="$3"
+    # Steps are N_name.sh or NN_name.sh, run in numeric order.
     local s n
-    for s in "$dir"/[0-9][0-9]_*.sh; do
-        n="$((10#$(basename "$s" | cut -c1-2)))"
+    for s in $(ls "$dir" | grep -E '^[0-9]+_.*\.sh$' | sort -n); do
+        s="$dir/$s"
+        n="$((10#$(basename "$s" | cut -d_ -f1)))"
         [ -n "$only" ] && [ "$n" != "$only" ] && continue
         [ "$n" -lt "$from" ] && continue
         step "$(basename "$s" .sh)"
