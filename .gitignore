@@ -53,3 +53,4 @@ __pycache__/
 # Local backup copies
 *.bak
 *.backup_*
+*.sif.*

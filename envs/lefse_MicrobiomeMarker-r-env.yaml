@@ -17,3 +17,5 @@ dependencies:
   - q2-feature-table=2025.10.0
   - q2-taxa=2025.10.0
   - lefse
+  # 10.x imports typing.Self (Python 3.11+) but conda-forge lets it onto 3.10, breaking `import qiime2`
+  - flufl.lock<10
