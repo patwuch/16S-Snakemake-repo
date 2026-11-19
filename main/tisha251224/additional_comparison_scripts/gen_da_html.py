@@ -101,7 +101,7 @@ def panel(i, title, stem, alt, cap_sp, cap_gn):
     gn = stem.replace(PRE, f"{PRE}_gplus")
     return f'''<figure class="panel">
   <div class="panel-head"><span class="panel-title">{title}</span>
-    <span class="seg"><input type="radio" name="v{i}" id="v{i}s" value="sp" checked><label for="v{i}s">Species</label><input type="radio" name="v{i}" id="v{i}g" value="gn"><label for="v{i}g">Genus and above</label></span></div>
+    <span class="seg"><input type="radio" name="v{i}" id="v{i}s" value="sp"><label for="v{i}s">Species</label><input type="radio" name="v{i}" id="v{i}g" value="gn" checked><label for="v{i}g">Genus and above</label></span></div>
     <div class="view sp">
       <div class="one">
       <img src="figures/{stem}.png" alt="{alt}">
