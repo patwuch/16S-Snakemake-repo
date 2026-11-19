@@ -602,7 +602,9 @@ def plot_res():
             params["output_file"],
             params,
             data,
-            len(data["cls"]) == 2,
+            # Two-sided only for a two-group comparison: a third group with no
+            # markers still makes it a multi-group chart.
+            len(params["all_feats"].split(":") if params["all_feats"] else data["cls"]) == 2,
             params["report_features"],
         )
 

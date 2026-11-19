@@ -14,6 +14,7 @@ tree, one TAB-separated row per node, written by whichever method produced it.
 """
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,8 @@ RANK_NAMES = {
     "d": "Domain", "p": "Phylum", "c": "Class",
     "o": "Order", "f": "Family", "g": "Genus", "s": "Species",
 }
+
+PLACEHOLDER = re.compile(r"^.+_[a-z]__L\d$")
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PLOTTERS_DIR = SCRIPT_DIR / "plotters"
@@ -64,7 +67,14 @@ def is_backfilled_rank(token: str, parent: str) -> bool:
     lineage keys its own tree node instead of piling onto a shared blank. Those
     tokens read like calls and are not: Silva138 assigns no species at all in
     some studies and still produces `s__<genus>_sp` leaves.
+
+    LEfSe's input step (scripts/lefse/plugin_lefse_input.py) fills the same gap
+    its own way, as the deepest real call plus the level it stands in for:
+    `f__Tannerellaceae_x__L6`. Its `f__` prefix names the ancestor's rank, not
+    its own, so it would otherwise read as a Family sitting in the genus slot.
     """
+    if PLACEHOLDER.match(token):
+        return True
     name = token.split("__", 1)[-1]
     parent_name = parent.split("__", 1)[-1] if parent else ""
     return bool(parent_name) and name in (f"{parent_name}_sp",
