@@ -313,7 +313,8 @@ _mean = _mean[~_mean.index.str.endswith("g__;s__")]
 _top = (_mean.max(axis=1) - _mean.min(axis=1)).sort_values(ascending=False).index[:12]
 _c0 = html.index("<h2>Community composition</h2>")
 _cs = html[_c0:html.index("</section>", _c0)]
-_rows = re.findall(r"<tr><td>.*?</tr>", _cs)
+_g0 = _cs.index("<th>Genus · Greengenes2</th>")
+_rows = re.findall(r"<tr><td>.*?</tr>", _cs[:_g0])
 _pct = lambda v: "&lt;0.1%" if v < 0.05 else f"{v:.1f}%"
 if len(_rows) != 12:
     misses.append(f"composition table has {len(_rows)} rows, expected 12")
@@ -325,6 +326,26 @@ _s = lambda k: _mean.loc[[t for t in _mean.index if t.endswith(k)][0]]
 _rng = lambda v: f"{v.min():.1f}–{v.max():.1f}%"
 _dm, _mg, _dd, _ba = _s("Duncaniella muricolitica"), _s("Muribaculum gordoncarteri"), _s("Duncaniella dubosii"), _s("acidifaciens")
 _ifa = ["IFA", "IFA+IR"]
+# The genus table: the same ranking over the table summed to genus, not a filter of the species rows.
+_gn = _c.groupby(_tax.loc[_c.index].map(lambda t: ";".join([p for p in (x.strip() for x in t.split(";")) if p][:6]))).sum()[_meta.index]
+_gn = _gn / _gn.sum() * 100
+_gmean = pd.DataFrame({g: _gn.loc[:, _meta.Group == g].mean(axis=1) for g in _G})
+_gmean = _gmean[~_gmean.index.str.endswith("g__")]
+_gtop = (_gmean.max(axis=1) - _gmean.min(axis=1)).sort_values(ascending=False).index[:12]
+_grows = re.findall(r"<tr><td>.*?</tr>", _cs[_g0:])
+if len(_grows) != 12:
+    misses.append(f"composition genus table has {len(_grows)} rows, expected 12")
+for _r, _t in zip(_grows, _gtop):
+    _got = re.findall(r'<td class="n">(.*?)</td>', _r)
+    _name = re.sub(r"_\d+$", "", _t.split(";")[-1][3:])
+    if f">{_name}</em>" not in _r or _got != [_pct(v) for v in _gmean.loc[_t, _G]]:
+        misses.append(f"composition genus row {_name}: report {_r}, tables {[_pct(v) for v in _gmean.loc[_t, _G]]}")
+_gd = _gmean.loc[[t for t in _gmean.index if t.endswith("g__Duncaniella")][0]]
+expect(f"Duncaniella holds {_rng(_gd)} of reads in every group", "composition genus Duncaniella")
+_gm = _gmean.loc[[t for t in _gmean.index if t.endswith("g__Muribaculum")][0]]
+expect(f"({_gm['IFA']:.1f}% and {_gm['IFA+IR']:.1f}% against {_rng(_gm.drop(_ifa))})", "composition genus Muribaculum")
+_gc = _gmean.loc[[t for t in _gmean.index if t.endswith("g__COE1")][0]]
+expect(f"largest in irradiated control mice ({_gc['IR']:.1f}%, against {_rng(_gc.drop('IR'))})", "composition genus COE1")
 expect(f"{_dm['IFA']:.1f}% of reads in IFA mice and {_dm['IFA+IR']:.1f}% in irradiated IFA mice, against {_rng(_dm.drop(_ifa))} in every other group", "composition D. muricolitica")
 expect(f"{_dm['IFA']:.1f}% and {_dm['IFA+IR']:.1f}% of reads in the two IFA groups, against {_rng(_dm.drop(_ifa))} elsewhere", "summary composition")
 expect(f"{_mg['IFA']:.1f}% and {_mg['IFA+IR']:.1f}% against {_rng(_mg.drop(_ifa))}", "composition M. gordoncarteri")
@@ -348,7 +369,8 @@ for _rk in ("Kingdom", "Phylum", "Class", "Order", "Family", "Genus", "Species")
 if 'value="rk-g" checked' not in _cs:
     misses.append("composition rank panel: Genus is not the default view")
 _ord = [html.find(x) for x in ("<h2>Beta diversity</h2>", "<h2>Community composition</h2>", "<th>Species · Greengenes2</th>",
-                               "The twelve species whose", '<figure class="panel ranks">', "per-mouse bars", "<h2>Differential abundance</h2>")]
+                               "The twelve species whose",
+                               "<th>Genus · Greengenes2</th>", "The twelve genera whose", '<figure class="panel ranks">', "per-mouse bars", "<h2>Differential abundance</h2>")]
 if -1 in _ord or _ord != sorted(_ord):
     misses.append(f"composition parts missing or out of order: {_ord}")
 

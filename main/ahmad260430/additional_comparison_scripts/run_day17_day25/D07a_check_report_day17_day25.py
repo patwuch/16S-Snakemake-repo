@@ -166,6 +166,20 @@ for t in top:
     cells = [pct(ra["IFA", "Day17"][t]), pct(ra["IFA", "Day25"][t]), pct(ra["IFA_IR", "Day17"][t]), pct(ra["IFA_IR", "Day25"][t])]
     if " ".join(cells) not in _ctext:
         misses.append(f"composition largest-shift row {t.split(';')[-1]}: '{' '.join(cells)}' not in Community composition")
+# The genus table: the same ranking over the counts summed to genus, not a filter of the species rows.
+gen = cnt.groupby(cnt.index.map(lambda t: ";".join(t.split(";")[:6]))).sum()
+grel = gen / gen.sum() * 100
+gra = {k: grel.loc[:, (smp.Arm == k[0]) & (smp.Timepoint == k[1])].mean(axis=1) for k in ra}
+gdelta = sum(gra[a, "Day25"] - gra[a, "Day17"] for a in ("IFA", "IFA_IR")) / 2
+gdelta = gdelta[~gdelta.index.str.endswith("g__")]
+_gtab = _comp[_comp.index("<th rowspan=\"2\">Genus · Greengenes2</th>"):]
+_gtab = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", _gtab[:_gtab.index("</table>")]))
+for t in gdelta.abs().sort_values(ascending=False).index[:11]:
+    cells = [pct(gra[k][t]) for k in (("IFA", "Day17"), ("IFA", "Day25"), ("IFA_IR", "Day17"), ("IFA_IR", "Day25"))]
+    if re.sub(r"_\d+$", "", t.split(";")[-1][3:]) + " " + " ".join(cells) not in _gtab.replace(" (family only)", ""):
+        misses.append(f"composition genus row {t.split(';')[-1]}: '{' '.join(cells)}' not in the genus table")
+_gb = [t for t in gdelta.index if t.endswith("g__Bacteroides_H_857956")][0]
+expect(f"rises in IFA too ({gra['IFA', 'Day17'][_gb]:.1f}% to {gra['IFA', 'Day25'][_gb]:.1f}%)", "composition genus Bacteroides_H")
 if re.search(r"\bq\b|0\.0[0-9]{2}\b", _ctext):
     misses.append("Community composition quotes a q-value; it precedes the DA methods")
 # Composition bars: one toggled view per rank, Kingdom to Species, Genus shown by default,
