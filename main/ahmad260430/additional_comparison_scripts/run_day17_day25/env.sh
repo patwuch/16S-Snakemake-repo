@@ -7,6 +7,7 @@ S="$REPO/main/ahmad260430"
 SCRIPTS="$S/additional_comparison_scripts"
 C="$S/comparison-day17-day25"
 T="$C/tables" F="$C/figures" P="$S/picrust2"
+LOG_DIR="$C/logs"   # one log per script call: <ID>_<label>.log, plus run_all.log
 CORE_METRICS="$S/qiime2_artifacts/core-metrics-results"
 
 STUDY_META="$S/metadata.tsv"

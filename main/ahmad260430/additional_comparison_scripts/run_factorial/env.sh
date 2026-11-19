@@ -7,6 +7,7 @@ S="$REPO/main/ahmad260430"
 SCRIPTS="$S/additional_comparison_scripts"
 C="$S/comparison-Treatment-x-Radiation-factorial"
 T="$C/tables" F="$C/figures" P="$S/picrust2" MA="$C/tables/maaslin3"
+LOG_DIR="$C/logs"   # one log per script call: <ID>_<label>.log, plus run_all.log
 
 STUDY_META="$S/metadata.tsv"
 META="$T/metadata_day17.tsv"
