@@ -13,3 +13,10 @@ heavy "MaAsLin3 fit" in_sif maaslin3-env Rscript "$SCRIPTS/1_maaslin3.R" \
     --in "$MA" --formula "$FORMULA" --terms "$TERMS" --tag volume --treatment-ref "$TREATMENT_REF" --min-samples 2
 
 light "MaAsLin3 figures" in_sif "$QIIME" python3 "$SCRIPTS/1_plot_maaslin3.py" --in "$MA" --out "$F" --tag volume
+
+# Heat tree of the volume coefficient (abundance model), every fitted taxon in its taxonomy.
+light "MaAsLin3 heat tree" in_sif metacoder-env Rscript "$SCRIPTS/heat_tree.R" \
+    --rows "$MA/MaAsLin3_tumour_volume_rows.tsv" --term log10_volume \
+    --pos "larger tumours" --neg "smaller tumours" --pos-colour "#7b3294" --neg-colour "#e08214" \
+    --title "Tumour volume: MaAsLin3 abundance coefficient" \
+    --scale "log2 change in share per SD of log10 volume" --out "$F/MaAsLin3_tumour_volume_heattree"
