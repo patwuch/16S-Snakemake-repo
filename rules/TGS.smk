@@ -92,6 +92,11 @@ rule TGS_dada2:
             --p-trunc-len 0
         """
 
+# If you intend to filter the table to only produce analysis on specific samples from
+# this delivery, you can stop here and EDIT the metadata.tsv. 
+# Save the older (full metadata) file as metadata_full.tsv and then edit metadata.tsv to only include the samples you want to analyze.
+# The rule 'filter_table_to_metadata' will pick this up and continue the analysis with the filtered samples.
+
 
 rule TGS_visualise_dada2_outputs:
     input:

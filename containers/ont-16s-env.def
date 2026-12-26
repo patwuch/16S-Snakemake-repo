@@ -1,0 +1,25 @@
+Bootstrap: docker
+From: condaforge/miniforge3:latest
+
+%files
+    envs/ont-16s-env.yaml /opt/envs/ont-16s-env.yaml
+
+%post
+    conda env create -f /opt/envs/ont-16s-env.yaml -p /opt/conda-env
+    conda clean -afy
+    export PATH=/opt/conda-env/bin:$PATH
+    # Fail the build if any tool the ONT rules call is missing.
+    for t in seqkit cutadapt chopper emu minimap2 samtools vsearch spoa racon; do
+        test -x /opt/conda-env/bin/$t || { echo "missing $t" >&2; exit 1; }
+    done
+    emu --version
+    python -c 'import pysam, pandas, flatten_dict'
+
+%environment
+    export PATH=/opt/conda-env/bin:$PATH
+
+%runscript
+    exec "$@"
+
+%labels
+    Source envs/ont-16s-env.yaml

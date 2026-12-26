@@ -1,0 +1,28 @@
+# ONT full-length 16S preprocessing, Emu abundance and OTU clustering
+# (rules/ONT.smk; built into containers/ont-16s-env.sif).
+name: ont-16s
+channels:
+  - conda-forge
+  - bioconda
+platforms:
+  - linux-64
+dependencies:
+  - python=3.11
+  # Read handling: merge chunks, primer orientation/trimming, length/quality filter
+  - seqkit=2.*
+  - cutadapt=4.*
+  - chopper=0.11.*
+  # Branch A: read-level abundance (Emu calls minimap2 itself)
+  - emu=3.6.2
+  # Emu imports these; the bioconda recipe does not always pull them in
+  - pysam
+  - flatten-dict
+  - minimap2=2.*
+  - samtools=1.*
+  # Branch B: clustering, per-cluster consensus, polishing, chimera check, mapping back
+  - vsearch=2.*
+  - spoa=4.1.*
+  - racon=1.5.*
+  # Table building
+  - pandas
+  - biom-format

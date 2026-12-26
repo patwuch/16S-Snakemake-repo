@@ -112,7 +112,9 @@ get_global_sample_order <- function(file_path, metadata_path, sample_order = "al
   # 3. Otherwise treat `sample_order` as one or more metadata column names.
   #    Numeric-looking columns (e.g. "Order") sort numerically; the final
   #    tiebreak is a natural alphanumeric sort of sampleid.
-  md <- read_tsv(metadata_path, col_types = cols()) %>% filter(sampleid %in% samples)
+  md <- read_tsv(metadata_path, col_types = cols())
+  names(md)[names(md) == "Sampleid"] <- "sampleid"
+  md <- md %>% filter(sampleid %in% samples)
   missing <- setdiff(sample_order, colnames(md))
   if (length(missing) > 0)
     stop("sample_order column(s) not found in metadata: ", paste(missing, collapse = ", "))
@@ -135,6 +137,7 @@ generate_plot <- function(file_path, category_label, metadata_path,
   message("Reading file: ", file_path)
   data_table <- read_tsv(file_path, col_types = cols())
   metadata   <- read_tsv(metadata_path, col_types = cols())
+  names(metadata)[names(metadata) == "Sampleid"] <- "sampleid"
   message(sprintf("Loaded %s: %d features x %d samples [transform=%s]",
                   category_label, nrow(data_table), ncol(data_table) - 2, transform))
 

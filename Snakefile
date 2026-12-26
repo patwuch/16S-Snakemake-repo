@@ -60,6 +60,26 @@ region = config.get("REGION")
 if region not in ['region_V3V4', 'full_length']:
     raise ValueError(f"{region} not supported. Please choose a valid region.")
 
+# --- Sequencing platform ---
+# Each platform maps to the rules file that turns its reads into the shared
+# table-dada2.qza / rep-seqs-dada2.qza. The first platform listed for a
+# sequence type is the default for configs written before PLATFORM existed.
+PLATFORMS = {
+    "NGS": {"Illumina": "NGS", "Element": "NGS"},
+    "TGS": {"PacBio": "TGS", "ONT": "ONT"},
+}
+seq_platform = config.get("PLATFORM")
+if seq_platform is None:
+    seq_platform = next(iter(PLATFORMS[sequence_type]))
+    log(f"[WARNING] PLATFORM not set in the config; assuming '{seq_platform}' for "
+        f"SEQUENCE_TYPE '{sequence_type}'. Add PLATFORM to the config to silence this.")
+elif seq_platform not in PLATFORMS[sequence_type]:
+    raise ValueError(
+        f"PLATFORM '{seq_platform}' does not go with SEQUENCE_TYPE '{sequence_type}'. "
+        f"Choose one of: {', '.join(PLATFORMS[sequence_type])}."
+    )
+platform_rules = PLATFORMS[sequence_type][seq_platform]
+
 study_name = reject_whitespace(config["STUDY_NAME"], "STUDY_NAME")
 
 # --- Analysis mode ---
@@ -220,7 +240,7 @@ tgs_dada2_trunc_len          = config.get("TGS_DADA2_TRUNC_LEN", 0)
 rarefy_depth_percentile      = config.get("RAREFY_DEPTH_PERCENTILE", 0)
 top_n_taxa                   = config.get("TOP_N_TAXA", 20)
 top_n_picrust                = config.get("TOP_N_PICRUST", 30)
-lefse_lda_cutoff             = config.get("LEFSE_LDA_CUTOFF", 3.0)
+lefse_lda_cutoff             = config.get("LEFSE_LDA_CUTOFF", 2.0)
 lefse_kw_cutoff              = config.get("LEFSE_KW_CUTOFF", 0.05)
 lefse_wilcoxon_cutoff        = config.get("LEFSE_WILCOXON_CUTOFF", 0.05)
 
@@ -230,11 +250,12 @@ lefse_wilcoxon_cutoff        = config.get("LEFSE_WILCOXON_CUTOFF", 0.05)
 log("="*50)
 log("[MAIN] Config loaded successfully")
 log(f"[MAIN] sequence_type = '{sequence_type}'")
+log(f"[MAIN] platform = '{seq_platform}'")
 log(f"[MAIN] reference_db = {reference_db}")
 log(f"[MAIN] study_name = '{study_name}'")
 log(f"[MAIN] Analysis mode = '{ANALYSIS_MODE}'")
 log(f"[MAIN] Using grouping: {DESIGN_INFO.get('grouping_column', DESIGN_INFO.get('factors', []))}")
-log(f"[MAIN] About to include: rules/{sequence_type}.smk")
+log(f"[MAIN] About to include: rules/{platform_rules}.smk")
 log("="*50)
 
 # Global directories
@@ -423,6 +444,11 @@ dada2_outputs = [
     str(QIIME_DIR / "rep-seqs-dada2.qzv"),
     str(QIIME_DIR / "dada2-stats.qzv"),
 ]
+
+# ONT only: Emu's read-level abundance tables (Branch A in rules/ONT.smk).
+ont_outputs = [
+    str(TABLES_DIR / "emu" / f"emu_{rank}_counts.tsv") for rank in ("species", "genus")
+] if seq_platform == "ONT" else []
 
 analysis_candidates_outputs = [
     str(QIIME_DIR / "table-analysis.qzv"),
@@ -662,6 +688,7 @@ print("visualisations_pdf_output:", visualisations_pdf_output)
 rule all:
     input:
         *dada2_outputs,
+        *ont_outputs,
         *analysis_candidates_outputs,
         *taxonomy_outputs,
         *taxa_barplot_outputs,
@@ -775,7 +802,11 @@ rule generate_manifest:
 # STEP 2 - Trimming (Cutadapt) and Denoising (DADA2)
 ###############################################
 
-include: f"rules/{sequence_type}.smk"
+include: f"rules/{platform_rules}.smk"
+# ONT reuses the platform-neutral long-read rules in TGS.smk (export, rarefaction
+# depth, BIOM/FASTA); ONT.smk takes over making table-dada2.qza via its ruleorder.
+if seq_platform == "ONT":
+    include: "rules/TGS.smk"
 
 ###############################################
 # STEP 2.5 - Filter feature table to metadata samples
@@ -905,10 +936,34 @@ include: "rules/run_audit.smk"
 # STEP 7 - Compile visualisations report PDF
 ##############################################
 
+# One row describing how the study was sequenced, from the config. Params carry
+# the values, so changing PLATFORM (etc.) in a config reruns only this rule and
+# the PDF that reads it.
+rule record_run_info:
+    output:
+        run_info = TABLES_DIR / "run_info.tsv"
+    params:
+        study_name    = study_name,
+        sequence_type = sequence_type,
+        platform      = seq_platform,
+        region        = region,
+        reference_dbs = ",".join(reference_db),
+    log:
+        STUDY_DIR / "logs/record_run_info.log"
+    run:
+        fields = ["study_name", "sequence_type", "platform", "region", "reference_dbs"]
+        with open(output.run_info, "w") as fh:
+            fh.write("\t".join(fields) + "\n")
+            fh.write("\t".join(str(params[f]) for f in fields) + "\n")
+        Path(log[0]).write_text(f"Wrote {output.run_info}\n")
+
+localrules: record_run_info
+
 rule compile_visualisations_pdf:
     input:
         plots       = report_plot_inputs,
         metadata    = str(STUDY_DIR / "metadata.tsv"),
+        run_info    = str(TABLES_DIR / "run_info.tsv"),
         permanova   = permanova_outputs,
         rarefy_base = str(TABLES_DIR / "rarefy_depth.csv"),
         rarefy_dbs  = expand(str(TABLES_DIR / "{db}_rarefy_depth.csv"), db=phylogenetic_reference_db),
@@ -918,6 +973,7 @@ rule compile_visualisations_pdf:
         reference_dbs = reference_db,
         phylogenetic_reference_dbs = phylogenetic_reference_db,
         trunc_len_csv = str(TABLES_DIR / "trunc_len.csv") if sequence_type == "NGS" else None,
+        group_orders  = {axis: [str(v) for v in order] for axis, order in GROUP_ORDERS.items()},
     container:
         str(WORKFLOW_DIR / "containers/report-env.sif")
     log:
