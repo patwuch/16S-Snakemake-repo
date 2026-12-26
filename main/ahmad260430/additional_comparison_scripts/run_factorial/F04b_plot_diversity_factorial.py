@@ -20,6 +20,7 @@ Usage (from anywhere), inside the qiime2 container:
 """
 import argparse
 import os
+import sys
 import subprocess
 import tempfile
 
@@ -100,14 +101,12 @@ def save(fig, stem):
     plt.close(fig)
 
 
-# Each stats box marks the result that matters for its figure's question. On the
-# PCoA, "nice" is dark green: a PERMANOVA p or q below 0.05 (the groups differ in
-# location), a PERMDISP p or q at or above it (no spread difference to explain that
-# away). On the dispersion figure spread is the question, so a significant q is
-# the finding: bold, starred.
-NICE = "#006400"
-SEGMENT_STYLE = {None: dict(color="black", weight="normal"), "nice": dict(color=NICE, weight="bold"),
-                 "sig": dict(color="black", weight="bold")}
+# On the dispersion figure spread is the question, so a significant q is the finding: bold, starred.
+# Since 2026-11-25 the PCoA boxes use the shared scheme in scripts/stats_box.py: bold green for
+# PERMANOVA q < 0.05, bold orange for PERMDISP q < 0.05, everything else plain.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), *[".."] * 4, "scripts"))
+import stats_box as sb  # noqa: E402
+SEGMENT_STYLE = {**sb.STYLE, "sig": dict(color="black", weight="bold")}
 
 
 def fmt_p(v):
@@ -115,10 +114,8 @@ def fmt_p(v):
 
 
 def pq_parts(p, q, permanova):
-    """p and q as stats-box segments, each dark green when it is the nice outcome."""
-    nice = (lambda v: v < 0.05) if permanova else (lambda v: v >= 0.05)
-    style = lambda v: "nice" if nice(v) else None
-    return [(f"p={fmt_p(p):<7}", style(p)), ("  ", None), (f"q={fmt_p(q)}", style(q))]
+    """p and q as stats-box segments, coloured (shared scheme) when q < 0.05."""
+    return sb.pq(p, q, "permanova" if permanova else "permdisp")
 
 
 def stat_box(ax, lines, y=-0.13, loc="upper center", x=0.5):
@@ -179,13 +176,16 @@ def plot_alpha(alpha, stats, suffix, order, colors, cell):
         ax.tick_params(axis="x", rotation=35)
         for lbl in ax.get_xticklabels():
             lbl.set_ha("right")
-        sub = "\n".join(stat_label(stats, "alpha", metric, db, t)
-                        for t in ("Treatment", "Radiation", "Treatment:Radiation"))
-        ax.text(0.98, 0.98, sub, transform=ax.transAxes, fontsize=7.5,
-                va="top", ha="right", family="monospace",
-                bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="0.7", alpha=0.9))
+        lines = []
+        for t in ("Treatment", "Radiation", "Treatment:Radiation"):
+            r = stat_row(stats, "alpha", metric, db, t)
+            lines.append([(f"{TERM_LABELS[t]:<12}", None)] + sb.pq(r.p_raw, r.p_BH, "sig"))
+        lo, hi = ax.get_ylim()
+        ax.set_ylim(lo, hi + 0.42 * (hi - lo))   # headroom so the stats box sits above the data
+        sb.box(ax, lines, loc="upper right", x=0.98, y=0.98, fontsize=7.2)
     fig.suptitle("Alpha diversity, Treatment x Radiation (Day17, n=4/cell)\n"
-                 "two-way ANOVA on Treatment * Radiation; q = BH within each term across the 5 metric-panels shown. "
+                 "two-way ANOVA on Treatment * Radiation; q = BH within each term across the 5 metric-panels shown; "
+                 "bold green: q < 0.05. "
                  "Colours/order from metadata PrimaryColor/PrimaryOrder.",
                  fontsize=12)
     fig.tight_layout(rect=[0, 0, 1, 0.93])
@@ -271,7 +271,7 @@ def plot_beta(meta, stats, suffix, order, colors, cell):
     fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=10,
                bbox_to_anchor=(0.5, -0.02))
     fig.suptitle("Beta diversity, PCoA (first two axes), with PERMANOVA and PERMDISP on the full distance matrix\n"
-                 "dark green: PERMANOVA p or q < 0.05 (location differs); PERMDISP p or q ≥ 0.05 (spread does not)",
+                 + sb.KEY,
                  fontsize=12)
     fig.tight_layout(rect=[0, 0.02, 1, 0.95], h_pad=3)
     save(fig, f"diversity_beta_pcoa{suffix}")

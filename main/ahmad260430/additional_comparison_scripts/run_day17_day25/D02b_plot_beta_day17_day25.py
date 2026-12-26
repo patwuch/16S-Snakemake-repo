@@ -100,8 +100,7 @@ def plot_pcoa(metas, beta):
     fig.legend(handles=day_handles(), loc="lower center", ncol=3, frameon=False, fontsize=10,
                bbox_to_anchor=(0.5, -0.02))
     fig.suptitle("Beta diversity, PCoA fitted on each arm's eight samples (first two axes), with PERMANOVA "
-                 "and PERMDISP on the full distance matrix\ndark green: PERMANOVA p or q < 0.05 (location "
-                 "differs); PERMDISP p or q ≥ 0.05 (spread does not)", fontsize=12)
+                 "and PERMDISP on the full distance matrix\n" + _f04b.sb.KEY, fontsize=12)
     fig.tight_layout(rect=[0, 0.02, 1, 0.95], h_pad=7)
     save(fig, "diversity_day17day25_beta_pcoa")
 

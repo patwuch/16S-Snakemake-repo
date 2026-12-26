@@ -106,6 +106,12 @@ def main():
     if unknown:
         ap.error(f"unknown report(s): {', '.join(unknown)}")
 
+    # Shared numbered contents block, section ids and numbers (scripts/report_contents.py), kept in
+    # step with the headings before anything is checked or built from the page.
+    for name in names:
+        step(f"contents: {name}")
+        subprocess.run([sys.executable, os.path.join(REPO, "scripts", "report_contents.py"),
+                        os.path.join(STUDY_DIR, REPORTS[name]["dir"], "report.html")], check=True)
     if not args.skip_check:
         for name in names:
             run_check(REPORTS[name]["checker"])
