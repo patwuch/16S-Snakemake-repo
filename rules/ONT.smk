@@ -49,10 +49,8 @@
 #   ont_import_otus     QIIME import -> table-dada2.qza, rep-seqs-dada2.qza,
 #                       dada2-stats.qza (merged/filtered/trimmed/aligned/mapped)
 #
-# The Snakefile also includes rules/TGS.smk for ONT, for its platform-neutral
-# export/rarefaction rules. The ruleorder below makes ont_import_otus, not
-# TGS_dada2, the producer of table-dada2.qza. TGS_import and generate_manifest
-# are never requested on this path.
+# Shared steps after table-dada2.qza (export, rarefaction depth, BIOM/FASTA)
+# are in rules/feature_table.smk, as for every platform.
 #
 # Config keys (defaults in brackets):
 #   ONT_MIN_LENGTH [1300], ONT_MAX_LENGTH [1700]  read length window, bp
@@ -108,7 +106,6 @@ for _s in sorted(set(_ont_folders) - set(ONT_SAMPLES)):
 wildcard_constraints:
     ont_sample = "|".join(re.escape(s) for s in ONT_SAMPLES) or "NO_SAMPLES"
 
-ruleorder: ont_import_otus > TGS_dada2
 
 
 ###############################################

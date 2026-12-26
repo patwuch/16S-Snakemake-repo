@@ -15,7 +15,7 @@ def reject_whitespace(value, what):
 
     This applies to STUDY_NAME and nothing else. STUDY_DIR sits under it, and
     several rules interpolate STUDY_DIR-relative paths into unquoted shell --
-    `mkdir -p {params.outdir}` in rules/NGS.smk and rules/TGS.smk, among others
+    `mkdir -p {params.outdir}` in rules/NGS.smk and rules/feature_table.smk, among others
     -- where a space silently splits one path into two arguments.
 
     Grouping COLUMN names are deliberately not restricted: snakemake
@@ -66,7 +66,7 @@ if region not in ['region_V3V4', 'full_length']:
 # sequence type is the default for configs written before PLATFORM existed.
 PLATFORMS = {
     "NGS": {"Illumina": "NGS", "Element": "NGS"},
-    "TGS": {"PacBio": "TGS", "ONT": "ONT"},
+    "TGS": {"PacBio": "PacBio", "ONT": "ONT"},
 }
 seq_platform = config.get("PLATFORM")
 if seq_platform is None:
@@ -802,16 +802,30 @@ rule generate_manifest:
 # STEP 2 - Trimming (Cutadapt) and Denoising (DADA2)
 ###############################################
 
+# Every platform's rules file ends at these three artifacts; everything after
+# them is platform-neutral (rules/feature_table.smk).
+BASE_TABLE = "table-dada2.qza"
+BASE_REP = "rep-seqs-dada2.qza"
+DADA2_STATS = "dada2-stats.qza"
+
+BASE_TABLE_QZV = BASE_TABLE.replace(".qza", ".qzv")
+BASE_REP_QZV = BASE_REP.replace(".qza", ".qzv")
+DADA2_STATS_QZV = DADA2_STATS.replace(".qza", ".qzv")
+
 include: f"rules/{platform_rules}.smk"
-# ONT reuses the platform-neutral long-read rules in TGS.smk (export, rarefaction
-# depth, BIOM/FASTA); ONT.smk takes over making table-dada2.qza via its ruleorder.
-if seq_platform == "ONT":
-    include: "rules/TGS.smk"
+include: "rules/feature_table.smk"
 
 ###############################################
 # STEP 2.5 - Filter feature table to metadata samples
 ###############################################
 
+# Everything before this rule uses every sample folder in raw_data/, whatever
+# metadata.tsv says: DADA2 learns its error model from all samples of the run,
+# and ONT's OTUs are clustered from reads pooled across all samples. This is
+# the first rule that reads metadata.tsv, so samples are dropped here. To leave
+# samples out of the analysis after denoising, save the full file as
+# metadata_full.tsv and remove their rows from metadata.tsv; only this rule and
+# the ones after it rerun.
 rule filter_table_to_metadata:
     input:
         table    = QIIME_DIR / "table-dada2.qza",

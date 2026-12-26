@@ -1,104 +1,10 @@
-rule TGS_import:
-    input:
-        manifest = STUDY_DIR / "manifest.tsv",
-        make_dirs_marker = STUDY_DIR / ".dirs_created"
-    output:
-        demux_qza = QIIME_DIR / "demux.qza"
-    container:
-        QIIME_CONTAINER
-    resources:
-        mem_mb = 2000
-    message:
-        "[QIIME] Demultiplexed TGS sequences found. Importing as QIIME Artifact..."
-    log:
-        STUDY_DIR / "logs/TGS_import.log"
-    shell:
-        """
-        exec > {log} 2>&1
-        qiime tools import \
-            --type 'SampleData[SequencesWithQuality]' \
-            --input-format SingleEndFastqManifestPhred33V2 \
-            --input-path {input.manifest} \
-            --output-path {output.demux_qza}
-        echo "[QIIME] TGS Circular consensus sequences leaves no adapter. Skipping cutadapt..."
-        echo "[INFO] TGS Circular consensus sequences do not need to be truncated, setting trim length to 0."
-        """
+# Platform-neutral steps, run for every PLATFORM. Each platform's rules file
+# (NGS.smk, PacBio.smk, ONT.smk) ends by writing table-dada2.qza,
+# rep-seqs-dada2.qza and dada2-stats.qza; filter_table_to_metadata (Snakefile)
+# turns those into table-analysis.qza / rep-seqs-analysis.qza; the rules here
+# summarise, rarefy and export them.
 
-rule TGS_summarize_demux:
-    input:
-        demux_qza = QIIME_DIR / "demux.qza"
-    output:
-        demux_quality_qzv = QIIME_DIR / "demux-quality.qzv"
-    container:
-        QIIME_CONTAINER
-    resources:
-        mem_mb = 4000
-    message:
-        "[QIIME] Generating summary of demultiplexed TGS sequences..."
-    log:
-        STUDY_DIR / "logs/TGS_summarize_demux.log"
-    shell:
-        """
-        exec > {log} 2>&1
-        qiime demux summarize \
-            --i-data {input.demux_qza} \
-            --o-visualization {output.demux_quality_qzv}
-        """
-
-# Base names
-BASE_TABLE = "table-dada2.qza"
-BASE_REP = "rep-seqs-dada2.qza"
-DADA2_STATS = "dada2-stats.qza"
-
-BASE_TABLE_QZV = BASE_TABLE.replace(".qza", ".qzv")
-BASE_REP_QZV = BASE_REP.replace(".qza", ".qzv")
-DADA2_STATS_QZV = DADA2_STATS.replace(".qza", ".qzv")
-
-
-# Circular consensus does not need to be truncated so set length to 0
-rule TGS_dada2:
-    input:
-        demux_qza = QIIME_DIR / "demux.qza"
-    output:
-        table = QIIME_DIR / BASE_TABLE,
-        repseqs = QIIME_DIR / BASE_REP,
-        stats = QIIME_DIR / DADA2_STATS,
-        base_transition = QIIME_DIR / "base-transition-stats-dada2.qza"
-    threads: n_threads
-    container:
-        QIIME_CONTAINER
-    # runtime: observed 44min (tisha260707) to >60min (hu260708, timed out
-    # under the old shared 60min profile default) for CCS denoising -- real
-    # per-project variance, so scale with retry attempt rather than picking
-    # one fixed number that has to cover every future project's dataset size.
-    resources:
-        mem_mb = 16000,
-        runtime = lambda wildcards, attempt: 240 * attempt
-    message:
-        "[QIIME] Running DADA2 denoising for TGS data..."
-    log:
-        STUDY_DIR / "logs/TGS_dada2.log"
-    shell:
-        """
-        exec > {log} 2>&1
-        qiime dada2 denoise-ccs \
-            --i-demultiplexed-seqs {input.demux_qza} \
-            --p-front AGAGTTTGATCMTGGCTCAG \
-            --o-table {output.table} \
-            --o-representative-sequences {output.repseqs} \
-            --o-denoising-stats {output.stats} \
-            --o-base-transition-stats {output.base_transition} \
-            --p-n-threads {threads} \
-            --p-trunc-len 0
-        """
-
-# If you intend to filter the table to only produce analysis on specific samples from
-# this delivery, you can stop here and EDIT the metadata.tsv. 
-# Save the older (full metadata) file as metadata_full.tsv and then edit metadata.tsv to only include the samples you want to analyze.
-# The rule 'filter_table_to_metadata' will pick this up and continue the analysis with the filtered samples.
-
-
-rule TGS_visualise_dada2_outputs:
+rule visualise_dada2_outputs:
     input:
         table = QIIME_DIR / BASE_TABLE,
         repseqs = QIIME_DIR / BASE_REP,
@@ -114,7 +20,7 @@ rule TGS_visualise_dada2_outputs:
     message:
         "[QIIME] Generating visualizations of DADA2 outputs..."
     log:
-        STUDY_DIR / "logs/TGS_visualise_dada2_outputs.log"
+        STUDY_DIR / "logs/visualise_dada2_outputs.log"
     shell:
         """
         exec > {log} 2>&1
@@ -131,7 +37,7 @@ rule TGS_visualise_dada2_outputs:
             --o-visualization {output.stats_qzv}
         """
 
-rule TGS_export_table_summary:
+rule export_table_summary:
     input:
         table_qza = QIIME_DIR / "table-analysis.qza"
     output:
@@ -144,9 +50,9 @@ rule TGS_export_table_summary:
     resources:
         mem_mb = 2000
     message:
-        "[QIIME] Exporting TGS table summary..."
+        "[QIIME] Exporting table summary..."
     log:
-        STUDY_DIR / "logs/TGS_export_table_summary.log"
+        STUDY_DIR / "logs/export_table_summary.log"
     shell:
         """
         exec > {log} 2>&1
@@ -161,7 +67,7 @@ rule TGS_export_table_summary:
         touch {output.sentinel}
         """
 
-rule TGS_generate_rarefy_depth_nonphylogenetic:
+rule generate_rarefy_depth:
     input:
         sentinel = QIIME_DIR / "table-summary/.export_complete",
         summary_tsv = QIIME_DIR / "table-summary/feature-table.tsv"
@@ -174,9 +80,9 @@ rule TGS_generate_rarefy_depth_nonphylogenetic:
     resources:
         mem_mb = 2000
     message:
-        "[PYTHON] Reading TGS non-phylogenetic rarefaction depth from QIIME summary..."
+        "[PYTHON] Reading non-phylogenetic rarefaction depth from QIIME summary..."
     log:
-        STUDY_DIR / "logs/TGS_generate_rarefy_depth_nonphylogenetic.log"
+        STUDY_DIR / "logs/generate_rarefy_depth.log"
     shell:
         """
         exec > {log} 2>&1
@@ -197,7 +103,7 @@ pd.DataFrame([{{"rarefaction_depth": depth}}]).to_csv(out_file, index=False)
 EOF
         """
 
-rule TGS_generate_rarefied_version_nonphylogenetic:
+rule make_rarefied_version:
     input:
         table = QIIME_DIR / "table-analysis.qza",
         rarefy_csv = TABLES_DIR / "rarefy_depth.csv"
@@ -212,9 +118,9 @@ rule TGS_generate_rarefied_version_nonphylogenetic:
     resources:
         mem_mb = 4000
     message:
-        "[QIIME] Generating TGS rarefied feature table for non-phylogenetic diversity metrics..."
+        "[QIIME] Generating rarefied feature table for non-phylogenetic diversity metrics..."
     log:
-        STUDY_DIR / "logs/TGS_generate_rarefied_version_nonphylogenetic.log"
+        STUDY_DIR / "logs/make_rarefied_version.log"
     shell:
         """
         exec > {log} 2>&1
@@ -227,7 +133,7 @@ rule TGS_generate_rarefied_version_nonphylogenetic:
         """
 
 
-rule TGS_export_table_to_biom:
+rule export_table_to_biom:
     input:
         table_qza = QIIME_DIR / "table-analysis.qza"
     output:
@@ -237,9 +143,9 @@ rule TGS_export_table_to_biom:
     resources:
         mem_mb = 2000
     message:
-        "[QIIME] Exporting TGS feature table to BIOM format..."
+        "[QIIME] Exporting feature table to BIOM format..."
     log:
-        STUDY_DIR / "logs/TGS_export_table_to_biom.log"
+        STUDY_DIR / "logs/export_table_to_biom.log"
     shell:
         """
         exec > {log} 2>&1
@@ -250,7 +156,7 @@ rule TGS_export_table_to_biom:
         rm -r exported_table_temp
         """
 
-rule TGS_export_rep_seqs_to_fna:
+rule export_rep_seqs_to_fna:
     input:
         rep_seqs_qza = QIIME_DIR / "rep-seqs-analysis.qza"
     output:
@@ -260,9 +166,9 @@ rule TGS_export_rep_seqs_to_fna:
     resources:
         mem_mb = 2000
     message:
-        "[QIIME] Exporting TGS representative sequences to FASTA..."
+        "[QIIME] Exporting representative sequences to FASTA..."
     log:
-        STUDY_DIR / "logs/TGS_export_rep_seqs_to_fna.log"
+        STUDY_DIR / "logs/export_rep_seqs_to_fna.log"
     shell:
         """
         exec > {log} 2>&1

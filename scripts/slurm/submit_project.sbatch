@@ -93,4 +93,4 @@ PROJECT_NAME="$(basename "$CONFIGFILE" .yaml)"
 exec snakemake "$TARGET" --workflow-profile profiles/slurm \
     --slurm-jobname-prefix "$PROJECT_NAME" --configfile "$CONFIGFILE" \
     --max-threads 12 \
-    --set-threads TGS_dada2=12 NGS_dada2=12
+    --set-threads PacBio_dada2=12 NGS_dada2=12
