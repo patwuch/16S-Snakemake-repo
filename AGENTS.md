@@ -123,3 +123,25 @@ A run is finished when Snakemake prints `steps (100%) done` and `main/<study>/vi
 If a job fails, find its log under `main/<study>/logs/` (named after the rule) and read the end of the latest `.snakemake/log/*.log`. Quote the error to the human. Do not try fixes that break the hard rules above.
 
 Do not interpret the biology or say whether results are "significant" beyond what the output tables state. That is the human's job.
+
+## Per-study comparisons
+
+When a human asks for per-study analysis under `main/<study>/additional_comparison_scripts/`, the comparisons it makes are listed in one file, `comparisons.tsv` in that folder. Scripts read their comparisons from that file. Never hard-code a comparison, a reference group or an "X vs Y" label in a script, a figure or a report check.
+
+`comparisons.tsv` is tab-separated, one row per comparison:
+
+| Column | Required | Meaning |
+|---|---|---|
+| `key` | yes | short ID used in file names and code, e.g. `ctrl_ir` |
+| `label` | yes | how reports and figures name it: reference first, e.g. `Ctrl vs IR` |
+| `description` | yes | one plain sentence, e.g. `untreated vs standard of care` |
+| `column` | no | metadata column compared; empty means the main grouping column (the second column of `metadata.tsv`) |
+| `ref` | for pairs | reference level |
+| `treat` | for pairs | compared level; effects are signed so that a higher value in `treat` is positive |
+| `subset` | no | `COLUMN=VALUE` to compare within part of the samples only; empty means all samples |
+
+A row that is not a pair (an interaction term, a trend) leaves `ref` and `treat` empty and says what it tests in `description`. Example: `main/reza250909/additional_comparison_scripts/comparisons.tsv`.
+
+- Which comparisons to make and which level is the reference are the human's decisions. Do not add, remove or reorder rows, or swap `ref` and `treat`, without being asked.
+- The file is committed to git. `.gitignore` excludes `*.tsv` but makes an exception for this file name.
+- ahmad260430 and tisha251224 still hard-code their comparisons in many scripts, and tisha260404 and tisha260707 list them in `run_groups/env.sh`. When a human asks to change the comparisons of one of these studies, suggest moving them to `comparisons.tsv` first, and do it only if the human agrees.

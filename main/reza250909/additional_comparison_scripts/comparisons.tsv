@@ -1,0 +1,6 @@
+key	label	description	ref	treat
+ctrl_ir	Ctrl vs IR	untreated vs standard of care	Control	IR
+ctrl_scfa	Ctrl vs SCFA	untreated vs novel treatment	Control	SCFAs
+ctrl_scfair	Ctrl vs SCFA+IR	untreated vs combination treatment	Control	SCFAs+IR
+ir_scfair	IR vs SCFA+IR	standard of care vs combination treatment	IR	SCFAs+IR
+interaction	Interaction	does radiation's effect differ between the diets?		

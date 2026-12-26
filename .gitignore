@@ -30,6 +30,8 @@ __pycache__/
 *.tar.gz
 *.biom
 *.tsv
+# Hand-made list of a study's comparisons (see AGENTS.md): an input, not a result.
+!/main/*/additional_comparison_scripts/comparisons.tsv
 *.nwk
 *.jsonl
 *.html
