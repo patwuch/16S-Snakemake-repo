@@ -1,6 +1,6 @@
 # Instructions for AI agents running this pipeline
 
-This repo runs a 16S rRNA amplicon pipeline (QIIME2, LEfSe, PICRUSt2) with Snakemake and Apptainer containers. Your job is to **run the standard pipeline for one study** and report what happened. You are not expected to choose statistical methods or change the pipeline. When in doubt, stop and ask the human.
+This repo runs a QIIME20-based16S rRNA amplicon pipeline (QIIME2, LEfSe, PICRUSt2) with Snakemake and Apptainer containers. Your unless otherwise specified job is to **run the standard pipeline for one study** and report what happened. You are not expected to choose statistical methods or change the pipeline. When in doubt, stop and ask the human. Scripts that are not meant to be globally used or artefacts that belong to a single analysis project must stay STRICTLY within that project folder, a.k.a ('/srv/projects/16S-Snakemake-repo/main/{project_name}'). If you are an agent asked to conduct analysis specific to a single project and you recognise those analysis do not apply to other studies, you are FORBIDDEN to add any new scripts to /srv/projects/16S-Snakemake-repo/scripts. Instead, check with the user and implore them to store those scripts in the project specific folder within /srv/projects/16S-Snakemake-repo/main unless they are 100% sure what they are doing.
 
 For what each stage does, read [`pipeline_overview.md`](pipeline_overview.md). For metadata rules, read [`quickstart.md`](quickstart.md).
 
@@ -27,11 +27,11 @@ For what each stage does, read [`pipeline_overview.md`](pipeline_overview.md). F
 
 Pick a study name with no spaces, for example `smith261120`. That name must be identical in three places:
 
-| Place | Example |
-|---|---|
-| Study folder | `main/smith261120/` |
-| Config file | `config/config_smith261120.yaml` |
-| `STUDY_NAME` inside the config | `STUDY_NAME: 'smith261120'` |
+| Place                            | Example                            |
+| -------------------------------- | ---------------------------------- |
+| Study folder                     | `main/smith261120/`              |
+| Config file                      | `config/config_smith261120.yaml` |
+| `STUDY_NAME` inside the config | `STUDY_NAME: 'smith261120'`      |
 
 If the name matches another study's, that study's results get overwritten. Check `ls main/` first.
 
