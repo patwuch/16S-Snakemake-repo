@@ -29,6 +29,7 @@ import pandas as pd  # noqa: E402
 from matplotlib.colors import TwoSlopeNorm  # noqa: E402
 
 from picrust2_scfa import SETS  # noqa: E402
+import comparisons  # noqa: E402
 
 FEATURES = {name: feats for name, (feats, _heading, _role) in SETS.items()}
 TITLES = {name: heading for name, (_f, heading, _role) in SETS.items()}
@@ -36,10 +37,7 @@ TITLES = {name: heading for name, (_f, heading, _role) in SETS.items()}
 THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 STUDY = os.path.dirname(THIS_DIR)
 REPORTS = {
-    "reza": ("comparison-Diet-x-Radiation-factorial", [
-        ("SCFAs vs Control", "", "SCFAs vs Control"), ("SCFAs+IR vs IR", "", "SCFAs+IR vs IR"),
-        ("IR vs Control", "", "IR vs Control"), ("SCFAs+IR vs SCFAs", "", "SCFAs+IR vs SCFAs"),
-        ("Interaction: SCFAs vs Control", "", "Interaction: SCFAs vs Control")]),
+    "reza": ("comparison-Diet-x-Radiation-factorial", [(label, "", label) for label in comparisons.LABELS]),
 }
 DBS = ["MetaCyc", "EC", "KO"]
 DBNAME = {"MetaCyc": "MetaCyc pathways", "EC": "Enzymes (EC)", "KO": "KEGG orthologs (KO)"}
@@ -134,7 +132,7 @@ def main(report):
         ax.tick_params(length=0)
         cax = fig.add_axes([0.40, 0.35 / fig_h, 0.22, 0.12 / fig_h])
         cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax, orientation="horizontal")
-        cb.set_label("change in share of the predicted total (log2; first-named group higher → red)", fontsize=7.5, color=MUTED)
+        cb.set_label("change in share of the predicted total (log2; treated, second-named group higher → red)", fontsize=7.5, color=MUTED)
         cb.ax.tick_params(labelsize=7)
         fig.text(0.66, 0.42 / fig_h, "●  robust call    ○  call, not robust    ·  raw p < 0.05    grey: not tested", fontsize=7.5, color=MUTED, va="center")
         fig.suptitle(f"{TITLES[comp]}-related predicted features", x=0.01, ha="left", fontsize=11, color=INK)

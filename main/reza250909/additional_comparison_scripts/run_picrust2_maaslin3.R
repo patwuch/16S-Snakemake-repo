@@ -7,12 +7,13 @@
 # Both models are tested against zero (median comparison off): abundance = log share of the
 # mouse's predicted total, over mice where the feature is predicted; prevalence = predicted or not.
 # Features predicted in >= 2 of 32 mice, filtered once. An abundance coefficient counts only if the
-# feature is predicted in every cell its row compares. robust = q < 0.05 with the same sign in every
+# feature is predicted in at least 2 mice of every group its row compares. robust = q < 0.05 with the same sign in every
 # leave-one-mouse-out refit.
 #
-# ~ Diet * Radiation + log10_reads, one fit per pair of reference levels, each of the report's five
-# rows a direct coefficient: SCFAs vs Control (unirradiated), SCFAs+IR vs IR, IR vs Control (control
-# diet), SCFAs+IR vs SCFAs, and the interaction. BH within each row, as the taxon table does.
+# The report's five comparisons (comparisons.tsv), each a direct coefficient: the four pairs from
+# ~ Group + log10_reads with Ctrl or IR as reference (treated group positive), the interaction from
+# ~ Diet * Radiation + log10_reads. The two codings are the same saturated model. BH within each
+# row, as the taxon table does.
 # Depth: the mouse's full 16S library (tables/sample_reads.tsv, from the biom).
 #
 # Writes tables/PICRUSt2_<level>_maaslin3_rows[_noloo].tsv and _rows_summary[_noloo].tsv.
@@ -44,27 +45,39 @@ PIC <- file.path(STUDY_DIR, OUT, "picrust2")
 DIETS <- c("Control", "SCFAs"); RADS <- c("None", "IR")
 m <- read.delim(file.path(STUDY_DIR, OUT, "metadata_factorial.tsv"), row.names = 1, stringsAsFactors = FALSE)
 rd <- read.delim(file.path(TAB_DIR, "sample_reads.tsv"), row.names = 1)
-meta <- data.frame(Diet = m$Diet, Radiation = m$Radiation, MouseID = rownames(m),
+meta <- data.frame(Group = m$Group, Diet = m$Diet, Radiation = m$Radiation, MouseID = rownames(m),
                    log10_reads = log10(rd[rownames(m), "reads"]), row.names = rownames(m), stringsAsFactors = FALSE)
 stopifnot(!anyNA(meta$log10_reads),
           identical(as.vector(table(factor(meta$Diet, DIETS), factor(meta$Radiation, RADS))), rep(8L, 4)))
-row_ <- function(row, fit, term, cells) list(row = row, stratum = "", family = row, fit = fit, term = term,
-                                             cells = cells)
+row_ <- function(row, coding, term, cells) list(row = row, stratum = "", family = row, fit = row, coding = coding,
+                                                term = term, cells = cells)
 cl <- function(d, r) expand.grid(x = d, y = r, stringsAsFactors = FALSE)
-ROWS <- list(row_("SCFAs vs Control", "Control None", "DietSCFAs", cl(DIETS, "None")),
-             row_("SCFAs+IR vs IR", "Control IR", "DietSCFAs", cl(DIETS, "IR")),
-             row_("IR vs Control", "Control None", "RadiationIR", cl("Control", RADS)),
-             row_("SCFAs+IR vs SCFAs", "SCFAs None", "RadiationIR", cl("SCFAs", RADS)),
-             row_("Interaction: SCFAs vs Control", "Control None", "DietSCFAs:RadiationIR", cl(DIETS, RADS)))
+GROUPS <- c("Control", "IR", "SCFAs", "SCFAs+IR")
+CELL <- list(Control = c("Control", "None"), IR = c("Control", "IR"),
+             SCFAs = c("SCFAs", "None"), "SCFAs+IR" = c("SCFAs", "IR"))
+COMPARISONS <- read.delim(file.path(THIS_DIR, "comparisons.tsv"), stringsAsFactors = FALSE, na.strings = "")
+ROWS <- lapply(seq_len(nrow(COMPARISONS)), function(i) {
+  cm <- COMPARISONS[i, ]
+  if (cm$key == "interaction")
+    return(row_(cm$label, "Control None", "DietSCFAs:RadiationIR", cl(DIETS, RADS)))
+  cells <- data.frame(x = c(CELL[[cm$ref]][1], CELL[[cm$treat]][1]), y = c(CELL[[cm$ref]][2], CELL[[cm$treat]][2]),
+                      stringsAsFactors = FALSE)
+  row_(cm$label, paste("Group", cm$ref), paste0("Group", cm$treat), cells)
+})
 cell_of <- function(rows) paste(meta$Diet[rows], meta$Radiation[rows])
 prep <- function(fit_name, rows) {
   ref <- strsplit(fit_name, " ")[[1]]
   m <- meta[rows, , drop = FALSE]
+  if (ref[1] == "Group") {
+    m$Group <- relevel(factor(m$Group, levels = GROUPS), ref[2])
+    return(list(m = m, formula = "~ Group + log10_reads"))
+  }
   m$Diet <- relevel(factor(m$Diet, levels = DIETS), ref[1])
   m$Radiation <- relevel(factor(m$Radiation, levels = RADS), ref[2])
   list(m = m, formula = "~ Diet * Radiation + log10_reads")
 }
-FITS <- unique(vapply(ROWS, `[[`, "", "fit"))
+FITS <- vapply(ROWS, `[[`, "", "fit")                 # one abundance fit per row, on its own features
+CODINGS <- unique(vapply(ROWS, `[[`, "", "coding"))   # presence fits, on every feature
 ROWTAB <- do.call(rbind, lapply(ROWS, function(r) data.frame(row = r$row, stratum = r$stratum, family = r$family,
                                                              fit = r$fit, term = r$term, stringsAsFactors = FALSE)))
 
@@ -76,26 +89,46 @@ colnames(counts) <- ids$feature
 n <- nrow(counts)
 message(sprintf("[maaslin3] %s %s: %d features x %d samples, loo %s, cores %d", REPORT, LV, ncol(counts), n, LOO, CORES))
 
-fit <- function(fit_name, rows) {
+# A row label fits that row's tested features only (ROW_FEATURES), abundance model only, so the
+# abundance results rest on exactly the features the row tests; a coding fits every feature.
+fit <- function(fit_name, rows, abundance_only = FALSE) {
   set.seed(1)
+  features <- colnames(counts)
+  k <- match(fit_name, FITS)
+  if (!is.na(k)) { features <- ROW_FEATURES[[k]]; fit_name <- ROWS[[k]]$coding; abundance_only <- TRUE }
   p <- prep(fit_name, rows)
-  r <- maaslin3(input_data = counts[rownames(p$m), , drop = FALSE], input_metadata = p$m, output = tempfile(),
-                formula = p$formula, min_prevalence = 0, normalization = "TSS", transform = "LOG",
+  # Shares of the mouse's predicted total over every filtered feature, computed before the row's
+  # subset is taken, so a row fitted on fewer features keeps the same denominator.
+  x <- counts[rownames(p$m), , drop = FALSE]
+  x <- x / rowSums(x)
+  r <- maaslin3(input_data = x[, features, drop = FALSE], input_metadata = p$m, output = tempfile(),
+                evaluate_only = if (abundance_only) "abundance" else NULL,
+                formula = p$formula, min_prevalence = 0, normalization = "NONE", transform = "LOG",
                 median_comparison_abundance = FALSE, median_comparison_prevalence = FALSE,
-                augment = TRUE, warn_prevalence = TRUE, cores = CORES,
+                augment = TRUE, warn_prevalence = !abundance_only, cores = CORES,
                 plot_summary_plot = FALSE, plot_associations = FALSE, save_models = FALSE, verbosity = "ERROR")
   list(abundance = r$fit_data_abundance$results, prevalence = r$fit_data_prevalence$results)
 }
-fit_all <- function(rows = seq_len(n)) setNames(lapply(FITS, fit, rows = rows), FITS)
+fit_all <- function(rows = seq_len(n)) {
+  full <- setNames(lapply(CODINGS, function(cd) fit(cd, rows)$prevalence), CODINGS)
+  setNames(lapply(seq_along(ROWS), function(k)
+    list(abundance = fit(FITS[k], rows)$abundance, prevalence = full[[ROWS[[k]]$coding]])), FITS)
+}
+# Since 2026-11-24 (user's choice): an abundance coefficient is tested only where at least
+# MIN_CARRIERS mice of each group the row compares carry the feature, so no estimate rests on a
+# single mouse. The four-group coding fits taxa present in just the two compared groups, which
+# the factorial coding could not, some from one carrier (+16 log2 from one mouse).
+MIN_CARRIERS <- 2L
 identifiable <- function(feature, k, rows) {
   cl <- ROWS[[k]]$cells
   ok <- rep(TRUE, length(feature))
   for (j in seq_len(nrow(cl))) {
     s <- rows[cell_of(rows) == paste(cl$x[j], cl$y[j])]
-    ok <- ok & colSums(counts[s, feature, drop = FALSE] > 0) > 0
+    ok <- ok & colSums(counts[s, feature, drop = FALSE] > 0) >= MIN_CARRIERS
   }
   ok
 }
+ROW_FEATURES <- lapply(seq_along(ROWS), function(k) colnames(counts)[identifiable(colnames(counts), k, seq_len(n))])
 rows_table <- function(f, rows = seq_len(n)) {
   out <- do.call(rbind, lapply(seq_along(ROWS), function(k) do.call(rbind, lapply(c("abundance", "prevalence"), function(model) {
     r <- f[[ROWS[[k]]$fit]][[model]]
@@ -110,7 +143,7 @@ rows_table <- function(f, rows = seq_len(n)) {
     i <- which(out$row == ROWS[[k]]$row & out$stratum == ROWS[[k]]$stratum & out$model == "abundance" & !is.na(out$p))
     bad[i] <- !identifiable(out$feature[i], k, rows)
   }
-  out$error[bad] <- "absent from a compared cell: coefficient not identifiable"
+  out$error[bad] <- "fewer than 2 carriers in a compared group: not tested"
   out$p[bad] <- NA
   fitted <- !is.na(out$p) & (is.na(out$error) | grepl("^Prevalence association possibly induced", out$error))
   out$p[!fitted] <- NA

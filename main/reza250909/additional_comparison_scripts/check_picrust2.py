@@ -17,11 +17,13 @@ TAB = os.path.join(OUT, "tables")
 PIPE = os.path.join(OUT, "picrust2", "pipeline")
 FILES = {"MetaCyc": "pathways_out/path_abun_unstrat.tsv.gz", "KO": "KO_metagenome_out/pred_metagenome_unstrat.tsv.gz",
          "EC": "EC_metagenome_out/pred_metagenome_unstrat.tsv.gz"}
-ROWS = ["SCFAs vs Control", "SCFAs+IR vs IR", "IR vs Control", "SCFAs+IR vs SCFAs", "Interaction: SCFAs vs Control"]
+import comparisons  # noqa: E402
+ROWS = comparisons.LABELS
 MINUS = "−"
 num = lambda v: f"+{v:.2f}" if v >= 0 else f"{MINUS}{-v:.2f}"
 pp = lambda p: "0.0001" if p <= 1e-4 else (f"{p:.4f}" if p < 0.001 else (f"{p:.3f}" if p < 0.1 else f"{p:.2f}"))
-B = "SCFAs+IR vs IR"
+B = "IR vs SCFA+IR"   # the comparison that stands out
+INT = "Interaction"
 
 
 def check(html):
@@ -46,55 +48,49 @@ def check(html):
     expect(f"(median {nsti.median():.3f}, largest {nsti.max():.2f})", "NSTI")
     expect(f"weighted NSTI runs from {wn.min():.2f} to {wn.max():.2f}", "weighted NSTI")
 
-    pm = pd.read_csv(os.path.join(TAB, "PICRUSt2_permanova.tsv"), sep="\t").set_index(["level", "term"])
-    for lv, name in (("MetaCyc", "MetaCyc pathways"), ("KO", "KEGG orthologs (KO)"), ("EC", "Enzymes (EC)")):
-        expect(f"{name} " + " ".join(f"{pm.loc[(lv, t)].effect * 100:.1f}% ({pp(pm.loc[(lv, t)].p)})"
-                                     for t in ("Diet", "Radiation", "Diet:Radiation")) + f" {pp(pm.loc[(lv, 'group')].p)}",
-               f"PERMANOVA row {lv}")
-    rng = lambda t: f"{min(pm.loc[(lv, t)].effect for lv in FILES) * 100:.1f}–{max(pm.loc[(lv, t)].effect for lv in FILES) * 100:.1f}%"
-    prng = lambda t: f"p = {pp(min(pm.loc[(lv, t)].p for lv in FILES))}–{pp(max(pm.loc[(lv, t)].p for lv in FILES))}"
-    expect(f"diet explains {rng('Diet')} of the variation ({prng('Diet')})", "diet range")
-    expect(f"the interaction {rng('Diet:Radiation')} ({prng('Diet:Radiation')})", "interaction range")
-    if min(pm.loc[(lv, t)].p for lv in FILES for t in ("Diet", "Radiation", "Diet:Radiation")) < 0.05:
-        misses.append("PICRUSt2: a whole-profile term passes, but the text says none does")
+    pm = pd.read_csv(os.path.join(TAB, "PICRUSt2_permanova.tsv"), sep="\t")
+    P = lambda an, t: pm[pm.analysis.str.startswith(an) & (pm.term == t)].set_index("level")
+    pct = lambda v: f"{v * 100:.1f}%"
+    rng = lambda x: f"{x.min() * 100:.1f}–{pct(x.max())}"
+    prng = lambda x: f"{pp(x.min())}–{pp(x.max())}"
+    i = P("permanova", B)
+    expect(f"IR vs SCFA+IR explains {rng(i.loc[['EC', 'KO']].effect)} of the variation in enzymes and KOs "
+           f"(raw p = {pp(i.loc['EC'].p)} and {pp(i.loc['KO'].p)}) and {pct(i.loc['MetaCyc'].effect)} in pathways (raw p = {pp(i.loc['MetaCyc'].p)})",
+           "IR vs SCFA+IR whole profile")
+    c = P("permanova", "Ctrl vs SCFA+IR")
+    expect(f"explains {rng(c.effect)} (raw p = {prng(c.p)})", "Ctrl vs SCFA+IR whole profile")
+    al = pd.concat([P("permanova", "Ctrl vs IR"), P("permanova", "Ctrl vs SCFA")])
+    expect(f"Each treatment alone explains {rng(al.effect)} (raw p = {prng(al.p)})", "single treatments whole profile")
+    it = P("permanova", INT)
+    expect(f"interaction {rng(it.effect)} (raw p = {prng(it.p)})", "interaction whole profile")
+    dp = pm[pm.analysis.str.startswith("permdisp")]
+    expect(f"(PERMDISP raw p = {prng(dp.p)})", "PERMDISP range")
+    if dp.p.min() < 0.05:
+        misses.append("PICRUSt2: a PERMDISP p is below 0.05, but the text says spread is equal")
 
     S = {}
     calls = []
     for k, lv in (("mc", "MetaCyc"), ("ko", "KO"), ("ec", "EC")):
         d = pd.read_csv(os.path.join(TAB, f"PICRUSt2_{lv}_maaslin3_rows.tsv"), sep="\t", keep_default_na=False, na_values=["NA"])
         a = d[(d.model == "abundance") & d.p.notna()]
-        v0 = sec.index(f'<div class="view {k}">', sec.index("MaAsLin3 per row"))
-        vt = sec[v0:sec.index("</table>", v0)]
-        trs = re.findall(r"<tr[^>]*>(.*?)</tr>", vt[vt.index("<tbody>"):], re.S)
-        if len(trs) != len(ROWS):
-            misses.append(f"PICRUSt2 {lv} table: {len(trs)} rows, expected {len(ROWS)}")
-        for tr, row in zip(trs, ROWS):
+        for row in ROWS:
             x = a[a.row == row]
             nom = x[x.p < 0.05]
             S[(lv, row)] = dict(n=len(x), nom=len(nom), ch=round(0.05 * len(x)), lo=int((nom.coef < 0).sum()),
                                 hi=int((nom.coef > 0).sum()), med=x.coef.median(), minq=x.q.min())
             calls += [(lv, row, r) for r in x[x.call].itertuples()]
-            want = [f"{len(x):,}", f"{len(nom):,} ({round(0.05 * len(x)):,})", f"{int((nom.coef < 0).sum())} / {int((nom.coef > 0).sum())}",
-                    f"{int(x.call.sum())} ({int(x.robust.sum())})", num(x.coef.median())]
-            got = [re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)][-5:]
-            if got != want:
-                misses.append(f"PICRUSt2 {lv} {row}: report {got}, tables {want}")
         if d[(d.model == "prevalence") & d.q.notna()].call.any():
             misses.append(f"PICRUSt2 {lv}: the presence model has a call, but the text says none")
     s = lambda lv, row: S[(lv, row)]
     expect(f"in {s('MetaCyc', B)['nom']} pathways, {s('KO', B)['nom']:,} KOs and {s('EC', B)['nom']} enzymes at raw p < 0.05, "
            f"where chance gives about {s('MetaCyc', B)['ch']}, {s('KO', B)['ch']} and {s('EC', B)['ch']}, in both directions "
-           f"({s('KO', B)['lo']} KOs lower, {s('KO', B)['hi']} higher)", "SCFAs+IR vs IR excess")
+           f"({s('KO', B)['lo']} KOs lower, {s('KO', B)['hi']} higher)", "IR vs SCFA+IR excess")
     if not all(s(lv, B)["nom"] > 2.5 * s(lv, B)["ch"] for lv in FILES) or any(
-            s(lv, r)["nom"] >= 1.5 * s(lv, r)["ch"] for lv in FILES for r in ROWS if r != B):
-        misses.append("PICRUSt2: the excess is no longer confined to SCFAs+IR vs IR")
-    expect(f"(smallest q {s('KO', B)['minq']:.2f} among KOs)", "SCFAs+IR vs IR smallest q")
-    if len(calls) != 1 or calls[0][2].robust:
-        misses.append(f"PICRUSt2: {len(calls)} calls at q < 0.05 (robust: {[c[2].robust for c in calls]}); the text says one, not robust")
-    else:
-        lv, row, c = calls[0]
-        expect(f"{_html.unescape(c.description)} in {row} ({num(c.coef)} log2, q = {c.q:.2f})", "the one call")
-        expect(f"({int(c.loo_holds_in)} of 32)", "the one call's refits")
+            s(lv, r)["nom"] > 1.1 * s(lv, r)["ch"] + 0.5 for lv in FILES for r in ROWS if r != B):
+        misses.append("PICRUSt2: the excess is no longer confined to IR vs SCFA+IR (others at most 1.1 times chance)")
+    expect(f"(smallest q {s('KO', B)['minq']:.2f} among KOs)", "IR vs SCFA+IR smallest q")
+    if calls:
+        misses.append(f"PICRUSt2: {len(calls)} calls at q < 0.05; the text says none")
     expect(f"within {max(abs(v['med']) for v in S.values()):.2f} log2 of zero", "typical shift bound")
 
     # Curated SCFA panels, recomputed from the MaAsLin3 rows (not the panels' own tables).
@@ -102,7 +98,7 @@ def check(html):
     ko = ko[ko.model == "abundance"].set_index(["id", "row"])
     but = [ko.loc[(f, B)] for f in ("ko:K00626", "ko:K00074", "ko:K01715", "ko:K00248", "ko:K00634", "ko:K00929")]
     if not all(b.p < 0.05 and b.coef < 0 for b in but):
-        misses.append("PICRUSt2: a butyrate-synthesis KO is not lower at raw p < 0.05 in SCFAs+IR vs IR")
+        misses.append("PICRUSt2: a butyrate-synthesis KO is not lower at raw p < 0.05 in IR vs SCFA+IR")
     expect(f"({num(max(b.coef for b in but))} to {num(min(b.coef for b in but))} log2, raw p < 0.05), where the typical KO shifts {num(s('KO', B)['med'])}",
            "butyrate synthesis")
     fct, oxc = ko.loc[("ko:K07749", B)], ko.loc[("ko:K01577", B)]
@@ -120,9 +116,9 @@ def check(html):
             if f'src="figures/picrust2_{lv}_{w}.png"' not in sec:
                 misses.append(f"PICRUSt2: {lv} {w} not shown")
     order = [sec.find(x) for x in ("PICRUSt2 predicts which genes", "Prediction coverage</h3>", "picrust2_nsti.png",
-                                   "Whole-profile tests</h3>", "Diet: R² (p)", "In pathways, orthologs and enzymes alike",
+                                   "Whole-profile tests</h3>", "PERMANOVA R²", "The combination against standard of care comes closest",
                                    "picrust2_MetaCyc_pca.png", "Per-feature tests</h3>", "<strong>MaAsLin3.</strong>",
-                                   "MaAsLin3 per row", "One row stands out", "picrust2_MetaCyc_heatmap.png",
+                                   "MaAsLin3 per comparison", "One comparison stands out", "picrust2_MetaCyc_heatmap.png",
                                    "picrust2_MetaCyc_volcano.png", "Short-chain fatty acid and formate metabolism</h3>",
                                    "picrust2_acetate.png", "Butyrate synthesis is where", "No curated feature passes correction",
                                    "What the three databases show together</h3>", 'class="finding')]
@@ -131,11 +127,8 @@ def check(html):
     if sec.count('<div class="finding') != 4:
         misses.append("PICRUSt2 section should close on four findings")
     summ = _html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html[html.index("<h2>Summary</h2>"):])))
-    expect(f"differ from irradiated control-diet mice in {s('KO', B)['nom']:,} KOs at raw p < 0.05 against about {s('KO', B)['ch']} by chance",
-           "Summary row", summ)
-    i = s("KO", "Interaction: SCFAs vs Control")
-    expect(f"{s('MetaCyc', 'Interaction: SCFAs vs Control')['nom']} pathways, {i['nom']} KOs and {s('EC', 'Interaction: SCFAs vs Control')['nom']} enzymes at raw p < 0.05, "
-           f"below the {s('MetaCyc', 'Interaction: SCFAs vs Control')['ch']}, {i['ch']} and {s('EC', 'Interaction: SCFAs vs Control')['ch']} chance gives", "interaction row", summ)
-    if not all(s(lv, "Interaction: SCFAs vs Control")["nom"] < s(lv, "Interaction: SCFAs vs Control")["ch"] for lv in FILES):
-        misses.append("PICRUSt2: the per-feature interaction is no longer below chance in every database")
+    expect(f"{s('KO', B)['nom']:,} KOs at raw p < 0.05 against about {s('KO', B)['ch']} by chance", "Summary row", summ)
+    for r in ("Ctrl vs IR", "Ctrl vs SCFA", INT):
+        if not all(s(lv, r)["nom"] < s(lv, r)["ch"] for lv in FILES):
+            misses.append(f"PICRUSt2: {r} per feature is no longer below chance in every database, as the Summary says")
     return misses, s("KO", B)["nom"], s("KO", B)["ch"]

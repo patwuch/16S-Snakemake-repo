@@ -44,7 +44,7 @@ MUTED_INK = "#6b6b66"
 # irradiation moves the taxon differently on A than on B, with the first-named
 # diet on the positive side. Same scheme as ahmad260430's panels.
 PANEL_TITLE = {
-    "SCFAs vs Control": "SCFAs vs Control diet",
+    "SCFAs vs Control": "Interaction: radiation's effect on the SCFA diet vs on the Ctrl diet",
 }
 
 
@@ -88,7 +88,7 @@ def axis_labels(lineages):
 # log10_reads. Each taxon's lm is fitted on the mice carrying it, so its
 # residual df is N_not_zero minus these; maaslin3 tests with that t.
 N_PARAMS = 5
-ROW = "Interaction: SCFAs vs Control"
+ROW = "Interaction"   # comparisons.tsv's interaction label
 
 
 def load_rows(path):

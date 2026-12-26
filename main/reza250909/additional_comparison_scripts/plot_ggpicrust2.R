@@ -49,14 +49,13 @@ if (WHAT == "pca") {
   quit(save = "no")
 }
 
-# MaAsLin3 rows as the report names them: label, the groups it compares (first, second) for colour.
-ROWS <- data.frame(
-  row = c("SCFAs vs Control", "SCFAs+IR vs IR", "IR vs Control", "SCFAs+IR vs SCFAs", "Interaction: SCFAs vs Control"),
-  stratum = "",
-  label = c("SCFAs vs Control", "SCFAs+IR vs IR", "IR vs Control", "SCFAs+IR vs SCFAs", "Interaction: SCFAs vs Control"),
-  first = c("SCFAs", "SCFAs+IR", "IR", "SCFAs+IR", NA),
-  second = c("Control", "IR", "Control", "SCFAs", NA),
-  stringsAsFactors = FALSE)
+# MaAsLin3 rows as the report names them (comparisons.tsv): label, and the groups it compares for
+# colour, `first` being the positive (treated) side and `second` the reference.
+.cmp <- read.delim(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))[1])),
+                             "comparisons.tsv"), stringsAsFactors = FALSE, na.strings = "")
+ROWS <- data.frame(row = .cmp$label, stratum = "", label = .cmp$label,
+                   first = ifelse(.cmp$key == "interaction", NA, .cmp$treat),
+                   second = ifelse(.cmp$key == "interaction", NA, .cmp$ref), stringsAsFactors = FALSE)
 ROWS$tag <- LETTERS[seq_len(nrow(ROWS))]
 TOP_N <- 5L
 read_rows <- function(lv) {

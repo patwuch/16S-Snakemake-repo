@@ -96,6 +96,10 @@ def main():
     ap.add_argument("--skip-pdf", action="store_true", help="do not reprint report.pdf")
     args = ap.parse_args()
 
+    # Shared numbered contents block, section ids and numbers (scripts/report_contents.py), kept in
+    # step with the headings before anything is checked or built from the page.
+    step("contents")
+    subprocess.run([sys.executable, os.path.join(REPO, "scripts", "report_contents.py"), REPORT], check=True)
     if not args.skip_check:
         run_check()
     step("report_figures.zip")

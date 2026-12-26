@@ -83,67 +83,76 @@ if per_cell.nunique() != 1:
     misses.append(f"design is not balanced: {per_cell.to_dict()}")
 expect(f"n = {per_cell.iloc[0]} mice", "per-cell n")
 
-# ---- diversity ----
+# ---- generated tables: each must appear verbatim, as report_tables.py builds it from the tables ----
+import comparisons  # noqa: E402
+import report_tables  # noqa: E402
+for _w, _f in (("alpha", report_tables.alpha), ("PERMANOVA", lambda: report_tables.beta("beta_permanova")),
+               ("PERMDISP", lambda: report_tables.beta("beta_dispersion")), ("structural zeros", report_tables.sz),
+               ("MaAsLin3", report_tables.maaslin3), ("PICRUSt2 whole profile", report_tables.picrust2_perm),
+               *((f"PICRUSt2 {lv}", (lambda lv=lv: report_tables.picrust2_ma(lv))) for lv in ("MetaCyc", "KO", "EC"))):
+    if _f() not in html:
+        misses.append(f"{_w} table differs from report_tables.py (rebuild it from the tables)")
+for _c in comparisons.ALL:
+    expect(f"{_c['label']} {_c['description']}", f"comparison {_c['label']} named with its description")
+
+# ---- diversity: numbers the prose quotes ----
 div = pd.read_csv(os.path.join(TAB, "diversity_factorial.tsv"), sep="\t")
-alpha = div[div.analysis == "alpha"].set_index(["metric", "term"])
-METRIC = {"Faith PD": "faith_pd", "Chao1": "chao1", "Shannon": "shannon"}
-TERM = {"Diet × Radiation": "Diet:Radiation", "Diet": "Diet"}
-for r in table_rows("<h2>Alpha diversity</h2>"):
-    a = alpha.loc[(METRIC[r[0]], TERM[r[1]])]
-    if (r[3], r[4]) != (sig2(a.p_raw), sig2(a.p_BH)):
-        misses.append(f"alpha {r[0]} {r[1]}: report ({r[3]}, {r[4]}), table ({sig2(a.p_raw)}, {sig2(a.p_BH)})")
-expect(f"smallest q is {sig2(alpha.p_BH.min())}", "alpha smallest q")
-# The table must list the lowest q-values, as the text says.
-shown = sorted(float(r[4]) for r in table_rows("<h2>Alpha diversity</h2>"))
-if shown != sorted(float(sig2(q)) for q in alpha.p_BH.nsmallest(len(shown))):
-    misses.append("alpha table does not list the lowest q-values")
-sh = alpha.groupby(level="metric").resid_normal_p.first()
+D = lambda an, m, t: div[(div.analysis == an) & (div.metric == m) & (div.term == t)].iloc[0]
+IRS, CSI, CI, CS, INX = "IR vs SCFA+IR", "Ctrl vs SCFA+IR", "Ctrl vs IR", "Ctrl vs SCFA", "Interaction"
+alpha = div[div.analysis == "alpha"]
+av = pd.read_csv(os.path.join(TAB, "diversity_alpha_values.tsv"), sep="\t", keep_default_na=False, na_values=[""])
+_g = meta.set_index(meta.columns[0]).Group
+av["Group"] = av.sampleid.map(_g)
+gm = av.groupby(["metric", "Group"]).value.mean()
+expect(f"Chao1 ({gm['chao1', 'IR']:.0f} → {gm['chao1', 'SCFAs+IR']:.0f}, raw p = {sig2(D('alpha', 'chao1', IRS).p_raw)})", "alpha Chao1 IR vs SCFA+IR")
+expect(f"Faith PD ({gm['faith_pd', 'IR']:,.0f} → {gm['faith_pd', 'SCFAs+IR']:,.0f}, raw p = {sig2(D('alpha', 'faith_pd', IRS).p_raw)})", "alpha Faith IR vs SCFA+IR")
+expect(f"Shannon (raw p = {sig2(D('alpha', 'shannon', IRS).p_raw)})", "alpha Shannon IR vs SCFA+IR")
+_q = {sig2(D("alpha", m, IRS).p_BH) for m in ("chao1", "faith_pd")}
+if len(_q) != 1:
+    misses.append("alpha: Chao1 and Faith PD IR vs SCFA+IR q differ; the text gives one q for both")
+expect(f"q = {_q.pop()}", "alpha IR vs SCFA+IR q")
+expect(f"(smallest q {sig2(alpha[alpha.term == CSI].p_BH.min())})", "alpha Ctrl vs SCFA+IR smallest q")
+expect(f"q ≥ {math.floor(alpha[alpha.term.isin([CI, CS])].p_BH.min() * 100) / 100:.2f})", "alpha single treatments q")
+expect(f"(Faith PD raw p = {sig2(D('alpha', 'faith_pd', INX).p_raw)}, Chao1 {sig2(D('alpha', 'chao1', INX).p_raw)}; q = {sig2(D('alpha', 'faith_pd', INX).p_BH)})",
+       "alpha interaction")
+_i0 = lambda v: f"{v:+.0f}".replace("-", "−")
+expect(f"(Chao1 {_i0(D('alpha', 'chao1', IRS).effect)}, Faith PD {_i0(D('alpha', 'faith_pd', IRS).effect)})", "alpha finding effects")
+if alpha.p_BH.min() < 0.05:
+    misses.append("alpha: a comparison passes, but the text says none does")
+sh = alpha.groupby("metric").resid_normal_p.first()
 expect(f"Shapiro p = {sh['simpson']:.1g} and {sh['evenness']:.2g}", "Shapiro p")
 
-# Group means quoted in the direction column.
-av = pd.read_csv(os.path.join(TAB, "diversity_alpha_values.tsv"), sep="\t", keep_default_na=False, na_values=[""])
-cm = av.groupby(["metric", "Diet", "Radiation"]).value.mean()
-fmt = {"faith_pd": lambda v: f"{v:,.0f}", "chao1": lambda v: f"{v:.0f}", "shannon": lambda v: f"{v:.2f}"}
-for m, f in fmt.items():
-    for d in ("Control", "SCFAs"):
-        expect(f"{f(cm[m, d, 'None'])} → {f(cm[m, d, 'IR'])}", f"alpha {m} {d} IR shift")
-for m in ("faith_pd", "chao1"):
-    dm = cm[m].groupby(level="Diet").mean()
-    expect(f"({fmt[m](dm['Control'])} → {fmt[m](dm['SCFAs'])})", f"alpha {m} diet means")
-
-BETA = {"Jaccard": "jaccard", "Bray-Curtis": "bray_curtis",
-        "Unweighted UniFrac · Greengenes2": "unweighted_unifrac",
-        "Weighted UniFrac · Greengenes2": "weighted_unifrac"}
-perm = div[div.analysis == "beta_permanova"].set_index(["term", "metric"])
-term = None
-for r in table_rows("PERMANOVA: do the groups differ in location?"):
-    if len(r) == 6:
-        term, r = r[0], r[1:]
-    t = {"Interaction": "Diet:Radiation"}.get(term, term)
-    p = perm.loc[(t, BETA[r[0]])]
-    want = (sig2(p.p_raw), sig2(p.p_BH), f"{p.effect * 100:.0f}%")
-    if (r[1], r[2], r[4]) != want:
-        misses.append(f"PERMANOVA {term} {r[0]}: report {(r[1], r[2], r[4])}, table {want}")
-    passed = "not" not in r[3]
-    if passed != (p.p_BH < 0.05):
-        misses.append(f"PERMANOVA {term} {r[0]}: result chip disagrees with q")
-eff = lambda t: perm.xs(t, level="term").effect * 100
-for t, why in (("Diet", "Diet"), ("Diet:Radiation", "interaction"), ("Residual", "residual")):
-    expect(f"{eff(t).min():.0f}–{eff(t).max():.0f}%", f"{why} R2 range")
-expect(f"irradiation {eff('Radiation').min():.0f}%", "radiation R2")
-
-DISP = {"Cell (all four groups)": ("beta_dispersion", "Cell"), "Diet": ("beta_dispersion_factorial", "Diet"),
-        "Radiation": ("beta_dispersion_factorial", "Radiation"),
-        "Interaction": ("beta_dispersion_factorial", "Diet:Radiation")}
-disp = div.set_index(["analysis", "term", "metric"])
-for r in table_rows("PERMDISP: do the groups differ in spread?"):
-    if len(r) == 4:
-        term, r = r[0], r[1:]
-    q = disp.loc[(*DISP[term], BETA[r[0]])].p_BH
-    if r[1] != sig2(q):
-        misses.append(f"PERMDISP {term} {r[0]}: report {r[1]}, table {sig2(q)}")
-    if q < 0.05:
-        misses.append(f"PERMDISP {term} {r[0]}: q < 0.05 but shown as equal spread")
+perm = div[div.analysis == "beta_permanova"]
+P = lambda m, t: D("beta_permanova", m, t)
+expect(f"Jaccard (q = {sig2(P('jaccard', IRS).p_BH)}, R² {P('jaccard', IRS).effect * 100:.0f}%)", "PERMANOVA IR vs SCFA+IR Jaccard")
+expect(f"Bray-Curtis (q = {sig2(P('bray_curtis', IRS).p_BH)}, R² {P('bray_curtis', IRS).effect * 100:.0f}%)", "PERMANOVA IR vs SCFA+IR Bray")
+expect(f"(q = {sig2(P('weighted_unifrac', IRS).p_BH)} and {sig2(P('unweighted_unifrac', IRS).p_BH)}; R² {P('weighted_unifrac', IRS).effect * 100:.0f}% on weighted UniFrac",
+       "PERMANOVA IR vs SCFA+IR UniFrac")
+if set(perm[perm.p_BH < 0.05].apply(lambda r: (r.term, r.metric), axis=1)) != {(IRS, "jaccard"), (IRS, "bray_curtis")}:
+    misses.append("PERMANOVA: the passing tests are not exactly IR vs SCFA+IR on Jaccard and Bray-Curtis")
+_c = perm[perm.term == CSI]
+expect(f"(raw p {sig2(_c.p_raw.min())}–{sig2(_c.p_raw.max())}, q = {sig2(_c.p_BH.min())})", "PERMANOVA Ctrl vs SCFA+IR")
+expect(f"R² of {_c.effect.min() * 100:.0f}–{_c.effect.max() * 100:.0f}%", "PERMANOVA Ctrl vs SCFA+IR R2")
+if perm[perm.term == CI].p_BH.round(2).nunique() != 1:
+    misses.append("PERMANOVA Ctrl vs IR: q differs across metrics, the text gives one")
+expect(f"Ctrl vs IR q = {sig2(perm[perm.term == CI].p_BH.min())} on every metric", "PERMANOVA Ctrl vs IR")
+expect(f"Ctrl vs SCFA smallest q {sig2(perm[perm.term == CS].p_BH.min())}", "PERMANOVA Ctrl vs SCFA")
+expect(f"(raw p = {sig2(P('bray_curtis', INX).p_raw)} and {sig2(P('unweighted_unifrac', INX).p_raw)}, q = {sig2(P('bray_curtis', INX).p_BH)})",
+       "PERMANOVA interaction")
+_r = lambda t: perm[perm.term == t].effect * 100
+expect(f"IR vs SCFA+IR explains the most, {_r(IRS).min():.0f}–{_r(IRS).max():.0f}%; the interaction {_r(INX).min():.0f}–{_r(INX).max():.0f}%", "R2 caption")
+expect(f"each explains {pd.concat([_r(CI), _r(CS)]).min():.0f}–{pd.concat([_r(CI), _r(CS)]).max():.0f}%", "R2 single treatments")
+disp = div[div.analysis == "beta_dispersion"]
+expect(f"(q ≥ {math.floor(disp.p_BH.min() * 100) / 100:.2f})", "PERMDISP smallest q")
+if disp.p_BH.min() < 0.05:
+    misses.append("PERMDISP: a comparison differs in spread, but the text says none does")
+_i = disp[disp.term == IRS]
+if not (_i.effect < 0).all():
+    misses.append("PERMDISP: SCFA+IR is not tighter than IR on every metric, as the text says")
+expect(f"most on Jaccard (raw p = {sig2(D('beta_dispersion', 'jaccard', IRS).p_raw)}) and weighted UniFrac (raw p = {sig2(D('beta_dispersion', 'weighted_unifrac', IRS).p_raw)})",
+       "PERMDISP IR vs SCFA+IR")
+expect(f"(Ctrl vs IR, raw p = {sig2(D('beta_dispersion', 'unweighted_unifrac', CI).p_raw)}, q = {sig2(D('beta_dispersion', 'unweighted_unifrac', CI).p_BH)})",
+       "PERMDISP Ctrl vs IR")
 
 # ---- differential abundance (MaAsLin3: run_maaslin3_rows.R) ----
 seen_all, untestable = sz.taxon_lists()
@@ -153,34 +162,28 @@ for _c in ("call", "robust"):
     MA[_c] = MA[_c].astype(str).str.upper().eq("TRUE")
 ab = MA[(MA.model == "abundance") & MA.p.notna()]
 pr = MA[(MA.model == "prevalence") & MA.p.notna()]
-INT = "Interaction: SCFAs vs Control"
+INT = INX
 _ver = pd.read_csv(os.path.join(TAB, "maaslin3", "MaAsLin3_factorial_Greengenes2_median_check_verdict.tsv"), sep="\t")
-if not _ver["pass"].astype(str).str.upper().eq("TRUE").all() or len(_ver) != 5:
+if not _ver["pass"].astype(str).str.upper().eq("TRUE").all() or list(_ver.row) != comparisons.LABELS:
     misses.append("the text says the median check passes in all five comparisons; the verdict file disagrees")
-expect(f"MaAsLin3 is given the {len(seen_all) + len(untestable)} taxa seen in at least 4 of the 32", "taxa given to MaAsLin3")
-expect(f"{len(seen_all)} of them are seen in at least one mouse of every one of the four groups", "seen-in-every-group count")
-_nfit = ab.groupby("row").size()
-expect(f"{_nfit.drop(INT).min()} to {_nfit.drop(INT).max()} of them; the interaction, which involves all four groups, tests {_nfit[INT]}",
-       "taxa tested per comparison")
 _cc = ["n_Control_None", "n_Control_IR", "n_SCFAs_None", "n_SCFAs_IR"]
-_i_all = MA[(MA.row == INT) & (MA.model == "abundance")]
-_sparse = _i_all[_i_all.p.isna() & (_i_all[_cc] > 0).all(axis=1)]
-if len(_sparse) + _nfit[INT] != len(seen_all) or (_sparse[_cc] > 2).any().any():
-    misses.append("interaction: the unfitted taxa seen in every group are not all in one or two mice per group")
-expect(f"{WORDS[len(_sparse)]} taxa seen in every group sit in only one or two mice per group", "sparse interaction taxa")
+expect(f"MaAsLin3 is given the {len(seen_all) + len(untestable)} taxa seen in at least 4 of the 32", "taxa given to MaAsLin3")
+expect(f"{len(seen_all)} of them are seen in at least one mouse of every group", "seen-in-every-group count")
+_nfit = ab.groupby("row").size()
+expect(f"{_nfit[CI]} taxa for Ctrl vs IR, {_nfit[CS]} for Ctrl vs SCFA, {_nfit[CSI]} for Ctrl vs SCFA+IR and {_nfit[IRS]} for "
+       f"IR vs SCFA+IR, and {_nfit[INT]} for the interaction", "taxa tested per comparison")
+_p0 = MA[(MA.model == "prevalence") & (MA.row == INT)]
+if _nfit[INT] != int((_p0[_cc] >= 2).all(axis=1).sum()):
+    misses.append("interaction: tested taxa are not exactly those with 2 carriers in every group")
 expect(f"The other {len(untestable)} taxa are missing from at least one whole group", "untestable count")
-# Untestable taxa: which groups they are missing from.
 cells_un = [c for c in untestable.columns if "(n=" in c]
 absent = untestable[cells_un].eq(0)
 one = absent.sum(axis=1) == 1
 for g in ("SCFAs+IR", "Control", "SCFAs", "IR"):
     col = next(c for c in cells_un if c.startswith(f"{g} (n="))
     k = int((one & absent[col]).sum())
-    phrase = f"{k} are missing only from {g}" if g == "SCFAs+IR" else f"{k} only from {g}"
-    expect(phrase, f"untestable missing only from {g}")
+    expect(f"{k} are missing only from {g}" if g == "SCFAs+IR" else f"{k} only from {g}", f"untestable missing only from {g}")
 expect(f"the other {int((absent.sum(axis=1) == 2).sum())} are missing from two groups", "untestable two-group count")
-if (absent.sum(axis=1) > 2).any():
-    misses.append("an untestable taxon is missing from more than two groups; caption does not cover it")
 shares = pd.read_csv(os.path.join(TAB, f"{PRE}_untestable_shares.tsv"), sep="\t")
 expect(f"{shares.untestable_pct.mean():.2f}% of an average mouse's reads", "untestable mean share")
 rod = untestable.taxon[untestable.taxon.str.contains("rodentium")].iloc[0]
@@ -196,42 +199,6 @@ expect(f"up to {shares.top_taxon_pct[shares.top_taxon == rod].max():.1f}% of a m
        f"{int(untestable.set_index('taxon').loc[rod, 'n_samples'])} mice", "rodentium share and prevalence")
 fl = shares.loc[shares.top_taxon_pct.idxmax()]
 expect(f"reaches {fl.top_taxon_pct:.1f}% in {fl.sampleid}", "flavefaciens peak")
-if "flavefaciens" not in fl.top_taxon:
-    misses.append(f"largest single untestable share is {fl.top_taxon}, not flavefaciens_B")
-
-# The MaAsLin3 table: one row per report comparison. The unirradiated diet row and the
-# interaction row share the label "SCFAs vs Control", so rows are keyed by question too.
-DA_ROWS = [("Does the diet change the microbiome in unirradiated mice?", "SCFAs vs Control", "SCFAs vs Control"),
-           ("Does the diet change the microbiome in irradiated mice?", "SCFAs+IR vs IR", "SCFAs+IR vs IR"),
-           ("Does radiation change the microbiome within each diet?", "IR vs Control", "IR vs Control"),
-           ("Does radiation change the microbiome within each diet?", "SCFAs+IR vs SCFAs", "SCFAs+IR vs SCFAs"),
-           ("Does radiation's effect differ between diets?", "SCFAs vs Control", INT)]
-da, question = {}, None
-for r in table_rows("Typical taxon</th>"):
-    if len(r) == 8:
-        question, r = r[0], r[1:]
-    da[(question, r[0])] = r
-_body = html[html.index("<tbody>", html.index("Typical taxon</th>")):html.index("</tbody>", html.index("Typical taxon</th>"))]
-_bold = {}
-for _tr in re.findall(r"<tr[^>]*>(.*?)</tr>", _body, re.S):
-    _tds = re.findall(r"<td[^>]*>(.*?)</td>", _tr)
-    _bold[len(_bold)] = any("<b>" in t for t in _tds)
-for _k, (q, label, row) in enumerate(DA_ROWS):
-    got = da.get((q, label))
-    if got is None:
-        misses.append(f"DA row {q} / {label}: not found")
-        continue
-    d = ab[ab.row == row]
-    c = d[d.call]
-    up = mfmt(c.coef[c.coef > 0].max()) if (c.coef > 0).any() else "—"
-    down = mfmt(c.coef[c.coef < 0].min()) if (c.coef < 0).any() else "—"
-    status = "robust" if c.robust.any() else ("not robust" if len(c) else "below threshold")
-    want = (str(len(d)), f"{len(c)} ({int(c.robust.sum())})", "—" if c.empty else f"{up} / {down}",
-            "—" if c.empty else qfmt(d.q.min()), mfmt(d.coef.median()), status)
-    if tuple(got[1:7]) != want:
-        misses.append(f"DA row {row}: report {tuple(got[1:7])}, tables {want}")
-    if _bold.get(_k) != (not c.empty):
-        misses.append(f"DA row {row}: bold min q does not match whether there are calls")
 
 # Calls named in the text, with group shares from the counts MaAsLin3 fitted.
 _calls = ab[ab.call]
@@ -244,76 +211,66 @@ _sh = (_cnt.div(_cnt.sum(axis=1), axis=0) * 100).groupby(_mm.Group).mean()
 _feat = lambda k: MA.feature[MA.taxon.str.rstrip("; _s").str.endswith(k)].iloc[0]
 _dun, _uba = _feat("g__Duncaniella"), _feat("g__UBA3263")
 _co = lambda f, row: ab[(ab.feature == f) & (ab.row == row)].iloc[0]
-_robust_feats = set(_calls.feature[_calls.robust])
-if _robust_feats != {_dun} or set(_calls.feature) != {_dun, _uba}:
+if set(_calls.feature[_calls.robust]) != {_dun} or set(_calls.feature) != {_dun, _uba}:
     misses.append(f"calls differ from the text (Duncaniella robust, UBA3263 not): {sorted(set(_calls.feature))}")
+if set(_calls[_calls.feature == _dun].row) != {CI, IRS, INT} or not _calls[_calls.feature == _dun].robust.all():
+    misses.append("Duncaniella is not robust in exactly Ctrl vs IR, IR vs SCFA+IR and the interaction")
 _p1 = lambda v: f"{v:.1f}%"
-expect(f"from {_p1(_sh.loc['Control', _dun])} of reads on average to {_p1(_sh.loc['IR', _dun])} "
-       f"({mfmt(_co(_dun, 'IR vs Control').coef)} log2)", "Duncaniella on the control diet")
-expect(f"({_p1(_sh.loc['SCFAs', _dun])} unirradiated, {_p1(_sh.loc['SCFAs+IR', _dun])}", "Duncaniella on SCFAs")
-expect(f"Its interaction passes ({mfmt(_co(_dun, INT).coef)})", "Duncaniella interaction")
-expect(f"irradiated control-diet mice ({mfmt(_co(_dun, 'SCFAs+IR vs IR').coef)})", "Duncaniella SCFAs+IR vs IR")
-expect(f"{_p1(_sh.loc['SCFAs+IR', _uba])} of reads against {_p1(_sh.loc['IR', _uba])} in IR "
-       f"({mfmt(_co(_uba, 'SCFAs+IR vs IR').coef)}) and {_p1(_sh.loc['SCFAs', _uba])} in unirradiated SCFAs mice "
-       f"({mfmt(_co(_uba, 'SCFAs+IR vs SCFAs').coef)})", "UBA3263 shares")
-expect(f"hold in only {_co(_uba, 'SCFAs+IR vs IR').loo_holds_in} and {_co(_uba, 'SCFAs+IR vs SCFAs').loo_holds_in} of the 32 refits",
-       "UBA3263 refits")
-_d0 = ab[ab.row == "SCFAs vs Control"]
-expect(f"{int((_d0.p < 0.05).sum())} of {len(_d0)} have raw p &lt; 0.05, fewer than the {0.05 * len(_d0):.1f} chance gives",
-       "unirradiated diet nominal")
-_di = ab[ab.row == INT]
-_nom = int((_di.p < 0.05).sum())
-expect(f"In the interaction {_nom} of {len(_di)} taxa have raw p &lt; 0.05, where chance gives about {round(0.05 * len(_di))}",
+expect(f"from {_p1(_sh.loc['Control', _dun])} of reads on average to {_p1(_sh.loc['IR', _dun])} (Ctrl vs IR, {mfmt(_co(_dun, CI).coef)} log2)",
+       "Duncaniella standard of care")
+expect(f"SCFA+IR mice carry {_p1(_sh.loc['SCFAs+IR', _dun])}, more than IR mice (IR vs SCFA+IR, {mfmt(_co(_dun, IRS).coef)})", "Duncaniella combination")
+expect(f"its interaction passes ({mfmt(_co(_dun, INT).coef)})", "Duncaniella interaction")
+expect(f"leaves it at {_p1(_sh.loc['SCFAs', _dun])}", "Duncaniella SCFA")
+expect(f"{_p1(_sh.loc['SCFAs+IR', _uba])} of reads against {_p1(_sh.loc['IR', _uba])} in IR ({mfmt(_co(_uba, IRS).coef)}), "
+       f"but the call holds in only {_co(_uba, IRS).loo_holds_in} of the 32 refits", "UBA3263")
+_nom = lambda r: int((ab[ab.row == r].p < 0.05).sum())
+expect(f"(Ctrl vs SCFA: {_nom(CS)} of {_nfit[CS]} at raw p &lt; 0.05, fewer than the {0.05 * _nfit[CS]:.1f} chance gives)", "Ctrl vs SCFA nominal")
+expect(f"(Ctrl vs SCFA+IR: {_nom(CSI)} of {_nfit[CSI]}, against {0.05 * _nfit[CSI]:.1f})", "Ctrl vs SCFA+IR nominal")
+expect(f"In the interaction {_nom(INT)} of {_nfit[INT]} taxa have raw p &lt; 0.05, where chance gives about {round(0.05 * _nfit[INT])}",
        "interaction nominal")
 if pr.call.any():
     misses.append("the text says the presence model gives no call; it gives some")
 expect(f"The presence model gives no call in any comparison (smallest q {sig2(pr.q.min())})", "presence model")
 _med = ab.groupby("row").coef.median()
 expect(f"({mfmt(_med.min())} to {mfmt(_med.max())} log2)", "typical taxon range")
-# Forest captions.
-expect(f"Of the {len(_di)} taxa, {_nom} have raw p &lt; 0.05 (hollow), where about {round(0.05 * len(_di))} would be expected",
+expect(f"Of the {_nfit[INT]} taxa, {_nom(INT)} have raw p &lt; 0.05 (hollow), where about {round(0.05 * _nfit[INT])} would be expected",
        "forest nominal")
 expect(f"at {mfmt(_co(_dun, INT).coef)} log2 (q = {qfmt(_co(_dun, INT).q)})", "forest Duncaniella")
 expect(f"The test is against the median taxon ({mfmt(_med[INT])} log2)", "forest median")
 _gp = lambda t: not [p.strip() for p in t.split(";") if p.strip() and not p.strip().endswith("__")][-1].startswith("s__")
-expect(f"limited to the {int(_di.taxon.map(_gp).sum())} taxa named no further than genus", "genus-level forest count")
-expect(f"The {len(untestable)} taxa absent from at least one whole group, and the {len(_sparse)} too sparse to", "forest scope")
-# Synthesis quotes.
-for _w, _why in ((f"(+{_co(_dun, INT).coef:.2f} log2, q = {qfmt(_co(_dun, INT).q)})", "Duncaniella interaction, finding and summary"),
-                 (f"(+{_co(_dun, 'SCFAs+IR vs IR').coef:.2f}, q = {qfmt(_co(_dun, 'SCFAs+IR vs IR').q)})", "Duncaniella diet under IR, finding"),
-                 (f"{_nom} of {len(_di)} taxa have a nominal interaction where about {round(0.05 * len(_di))}", "DA finding nominal"),
-                 (f"{_nom} of {len(_di)} taxa nominal where about {round(0.05 * len(_di))} are expected by chance", "six-ways MaAsLin3 row"),
-                 (f"{_nom} of {len(_di)} taxa have a nominal interaction in MaAsLin3 where about {round(0.05 * len(_di))}", "key finding nominal")):
+expect(f"limited to the {int(ab[ab.row == INT].taxon.map(_gp).sum())} taxa named no further than genus", "genus-level forest count")
+_sparse = len(seen_all) - _nfit[INT]
+expect(f"The {len(untestable)} taxa absent from at least one whole group, and the {_sparse} in fewer than 2 mice of a group",
+       "forest scope")
+for _w, _why in ((f"(Ctrl vs IR, {mfmt(_co(_dun, CI).coef)} log2, q = {qfmt(_co(_dun, CI).q)})", "finding Duncaniella IR"),
+                 (f"(IR vs SCFA+IR, +{_co(_dun, IRS).coef:.2f}, q = {qfmt(_co(_dun, IRS).q)})", "finding Duncaniella combination"),
+                 (f"(+{_co(_dun, INT).coef:.2f} log2, q = {qfmt(_co(_dun, INT).q)})", "finding Duncaniella interaction"),
+                 (f"{_nom(INT)} of {_nfit[INT]} taxa have a nominal interaction where about {round(0.05 * _nfit[INT])}", "DA finding nominal"),
+                 (f"Ctrl vs SCFA has {_nom(CS)} of {_nfit[CS]} taxa at raw p &lt; 0.05 and Ctrl vs SCFA+IR {_nom(CSI)} of {_nfit[CSI]}",
+                  "DA finding no call")):
     expect(_w, _why)
 for _bad in ("ANCOM", "ALDEx3", "sensitivity check", "LinDA"):
     if _bad in html:
         misses.append(f"the report mentions {_bad}, which it does not use")
 
-# ---- structural zeros: presence table and finding ----
+# ---- structural zeros: presence prose and figures ----
 import check_structural_zeros  # noqa: E402
 
 sz_miss, szdf = check_structural_zeros.check(html, text)
 misses += sz_miss
-for label, other in (("SCFAs+IR vs IR", "IR"), ("SCFAs+IR vs SCFAs", "unirradiated SCFAs mice")):
-    d = szdf[szdf.contrast == label]
-    expect(f"{int((d.absent_from == 'SCFAs+IR').sum())} of the {len(d)} against {other}", f"direction {label}")
-
-fig_miss, n_views = check_structural_zeros.check_figures(html, os.path.join(os.path.dirname(THIS_DIR), "comparison-Diet-x-Radiation-factorial"))
-misses += fig_miss
-# The barplot/cladogram panels are shelved (shelved/both_together_barplot_cladogram.html);
-# heat trees draw the structural zeros instead. Either kind of view counts.
-ht_miss, n_ht = check_structural_zeros.check_heattrees(html, os.path.join(os.path.dirname(THIS_DIR), "comparison-Diet-x-Radiation-factorial"))
+_n = lambda lab, g: int((szdf[szdf.contrast == lab].absent_from == g).sum())
+expect(f"{_n(IRS, 'SCFAs+IR')} of the {len(szdf[szdf.contrast == IRS])} against IR and {_n(CSI, 'SCFAs+IR')} of the "
+       f"{len(szdf[szdf.contrast == CSI])} against untreated mice are taxa missing from SCFA+IR", "SZ direction combination")
+expect(f"{_n(CI, 'Control')} of the {len(szdf[szdf.contrast == CI])} between untreated and IR mice are missing from the untreated ones",
+       "SZ direction Ctrl vs IR")
+expect(f"{len(szdf[szdf.contrast == CS])} and {len(szdf[szdf.contrast == CSI])} taxa are missing from one group or the other",
+       "finding SZ counts")
+ht_miss, n_ht = check_structural_zeros.check_heattrees(html, OUT)
 misses += ht_miss
-n_views += n_ht
-if n_ht and n_ht != 10:
-    misses.append(f"{n_ht} heat-tree views, expected 10 (4 contrasts and the interaction, x species and genus)")
-if n_views == 0:
-    misses.append("no view draws structural zeros")
-
-# ---- structural zeros: descriptive only (no presence statistics since 2026-10-01) ----
+if n_ht != 10:
+    misses.append(f"{n_ht} heat-tree views, expected 10 (4 pairs and the interaction, x species and genus)")
 _nt, _nu = len(seen_all), len(untestable)
 expect(f"Every taxon of this section, the {_nt} seen in every group and the {_nu} structural zeros", "dot map scope")
-# Taxa per mouse by group: a count, written by structural_zeros.py.
 _bc = pd.read_csv(os.path.join(TAB, f"{PRE}_presence_by_cell.tsv"), sep="\t", keep_default_na=False)
 _bc = {(r[0], r[1]): r.taxa_present for r in _bc.itertuples(index=False)}
 for _a, _b in ((("Control", "None"), ("Control", "IR")), (("SCFAs", "None"), ("SCFAs", "IR"))):
@@ -327,9 +284,6 @@ if _cell("g__COE1;s__") != {"Control": 0, "SCFAs": 3, "IR": 5, "SCFAs+IR": 0}:
 if any((_un[_cc2].values == 0).any(axis=1) & (_un[_cc2].values == 8).any(axis=1)):
     misses.append("the text says no taxon is in every mouse of one group and none of another; one is")
 expect("No taxon is in every mouse of one group and in none of the other", "no complete separation")
-_irc = szdf[szdf.contrast == "IR vs Control"]
-expect(f"{int((_irc.absent_from == 'Control').sum())} of the {len(_irc)} between irradiated and unirradiated control mice", "IR vs Control direction")
-expect(f"{len(szdf[szdf.contrast == 'SCFAs vs Control'])} taxa are missing from one diet or the other", "finding diet structural zeros")
 
 
 # ---- PICRUSt2 (run_picrust2.sh, picrust2_permanova.R, run_picrust2_maaslin3.R, plot_picrust2_targets.py):
@@ -409,18 +363,31 @@ for _rk in ("Kingdom", "Phylum", "Class", "Order", "Family", "Genus", "Species")
 if 'value="rk-g" checked' not in _cs:
     misses.append("composition rank panel: Genus is not the default view")
 
-# ---- Summary key findings: each number is one the sections above quote ----
-_kf = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html[html.index("Key findings</h3>"):]))
+# ---- Summary: every number it quotes is one the sections above state ----
+_sum = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html[html.index("<h2>Summary</h2>"):]))
 _body = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html[:html.index("<h2>Summary</h2>")]))
-for _n in ("q = 0.17", "q = 0.076", f"{_nom} of {len(_di)}", f"{_ko_nom:,} KOs at raw p &lt; 0.05, where chance would give about {_ko_ch}",
-           "56.4 against 64.0", "69.5 to 74.1", "3.0%"):
-    if _n not in _kf:
-        misses.append(f"key findings: '{_n}' missing")
-for _n in ("q = 0.17", "q = 0.076", f"{_nom} of {len(_di)}", "64.0 to 56.4", "69.5 to 74.1", "3.0% (2.0–3.4%)"):
-    if _n not in _body:
-        misses.append(f"key findings quote '{_n}', which no section above states")
-expect(f"irradiated SCFAs mice have the highest or lowest share for {_ext}.", "key finding composition extremes")
-expect(f"irradiated control-diet mice ({mfmt(_co(_dun, 'SCFAs+IR vs IR').coef)} log2, robust)", "key finding SCFAs+IR Duncaniella")
+_q = lambda m, t: sig2(D("beta_permanova", m, t).p_BH)
+# (phrase in the Summary, phrase in the section it comes from)
+for _n, _m in ((f"q = {_q('jaccard', IRS)} and {_q('bray_curtis', IRS)}", f"Jaccard (q = {_q('jaccard', IRS)}"),
+               (f"q = {_q('jaccard', IRS)} and {_q('bray_curtis', IRS)}", f"Bray-Curtis (q = {_q('bray_curtis', IRS)}"),
+               (f"q = {sig2(D('alpha', 'chao1', IRS).p_BH)}", f"q = {sig2(D('alpha', 'chao1', IRS).p_BH)}"),
+               (f"q = {_q('jaccard', CSI)}", f"q = {_q('jaccard', CSI)}"), (f"q = {_q('bray_curtis', INX)}", f"q = {_q('bray_curtis', INX)}"),
+               (f"smallest q {sig2(perm[perm.term == CS].p_BH.min())}", f"smallest q {sig2(perm[perm.term == CS].p_BH.min())}"),
+               (f"{mfmt(_co(_dun, CI).coef)} log2", f"{mfmt(_co(_dun, CI).coef)} log2"),
+               (f"+{_co(_dun, IRS).coef:.2f}", f"+{_co(_dun, IRS).coef:.2f}"), (f"+{_co(_dun, INT).coef:.2f}", f"+{_co(_dun, INT).coef:.2f}"),
+               (f"{_ko_nom:,} KOs at raw p &lt; 0.05 against about {_ko_ch}", f"{_ko_nom:,} KOs"),
+               (f"{_ko_nom:,} KOs at raw p &lt; 0.05, where chance would give about {_ko_ch}", f"{_ko_ch} and"),
+               ("64.0 to 56.4", "64.0 to 56.4"), ("69.5 to 74.1", "69.5 to 74.1"), ("3.0%", "3.0%"),
+               (f"{_co(_uba, IRS).loo_holds_in} of the 32 refits", f"{_co(_uba, IRS).loo_holds_in} of the 32 refits"),
+               (f"q = {qfmt(_co(_dun, INT).q)}", f"q = {qfmt(_co(_dun, INT).q)}")):
+    if _n not in _sum:
+        misses.append(f"Summary: '{_n}' missing")
+    if _m not in _body:
+        misses.append(f"Summary quotes '{_m}', which no section above states")
+expect(f"irradiated SCFAs mice are the extreme group for {_ext} of the 12 species that differ most", "summary composition extremes")
+for _c in comparisons.ALL:
+    if f"{_c['label']} {_c['description']}" not in _sum:
+        misses.append(f"Summary at-a-glance table lacks {_c['label']}")
 
 # ---- section order: each analysis runs explanation, table, main finding, plot, caveats ----
 def _order(section, steps):
@@ -431,13 +398,13 @@ def _order(section, steps):
         misses.append(f"{section}: out of order or missing: {[t for t, q in zip(steps, _p) if q == -1] or 'order'}")
 
 
-_order("<h2>Alpha diversity</h2>", ["Two-way ANOVA on", "<thead>", "None survives multiple-testing correction",
+_order("<h2>Alpha diversity</h2>", ["One linear model per metric", "<thead>", "The combination-treated mice are the least rich group",
                                     "diversity_alpha.png", "Three limits apply", 'class="finding'])
 _order("<h2>Beta diversity</h2>", ["PCoA: how far apart", "A principal coordinates analysis", "the four groups overlap heavily",
                                    "diversity_beta_pcoa.png", "A PCoA is a picture", "PERMANOVA: do the groups differ",
-                                   "PERMANOVA is <code>adonis2", "<th>Term</th>", "No term passes on any metric",
+                                   "PERMANOVA is <code>adonis2", "<th>Comparison</th>", "Combination treatment against standard of care is the one comparison that passes",
                                    "diversity_permanova_r2.png", "PERMANOVA has one blind spot", "PERMDISP: do the groups differ",
-                                   "PERMDISP (vegan's", "<th>Grouping</th>", "Spread is equal in every row",
+                                   "PERMDISP (vegan's", "<th>Tighter group</th>", "Spread is equal in every comparison",
                                    "diversity_dispersion.png", 'class="finding'])
 _order("<h2>Community composition</h2>", ["Mean relative abundance in each group", "<th>Species · Greengenes2</th>",
                                           "The same lineages dominate", "taxa_factorial_Greengenes2_Genus_groups.png",
@@ -446,16 +413,18 @@ _order("<h2>Differential abundance</h2>", ["MaAsLin3 is given the", "Structural 
                                            "Absent from first / second", "31 taxa are seen in at least 4 mice",
                                            "_presence_dots.png", "The share column is how much",
                                            "MaAsLin3: abundance in the taxa", "Version 1.5.7", "Typical taxon</th>",
-                                           "<strong>Calls.</strong>", "Each row of the MaAsLin3 table has one panel",
-                                           "_heattree_DietSCFAs.png", "_interaction_forest.png", "_heattree_interaction.png",
+                                           "<strong>Calls.</strong>", "Each pair has one panel",
+                                           "_heattree_ctrl_ir.png", "_interaction_forest.png", "_heattree_interaction.png",
                                            'class="finding'])
 
 # ---- navigation bar and Main figures ----
 _ids = re.findall(r'<section[^>]*\bid="([^"]+)"', html)
-_nav = re.findall(r'<a href="#([^"]+)"', html[html.index('<nav class="toc"'):html.index("</nav>")])
+_n0 = html.index('<nav class="toc"')
+_nav = re.findall(r'<a href="#([^"]+)"', html[_n0:html.index("</nav>", _n0)])
 if _nav != _ids or len(_ids) != len(re.findall(r"<section", html)):
     misses.append(f"navigation bar {_nav} does not match the sections {_ids} (every section needs an id and a link)")
-_mf = html[html.index('<section id="main-figures">'):html.index("</section>", html.index('<section id="main-figures">'))]
+_m0 = re.search(r'<section[^>]*\bid="main-figures"', html).start()
+_mf = html[_m0:html.index("</section>", _m0)]
 _rest = html.replace(_mf, "")
 for _src in re.findall(r'src="(figures/[^"]+)"', _mf):
     if f'src="{_src}"' not in _rest:

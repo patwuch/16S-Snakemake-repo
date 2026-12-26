@@ -9,7 +9,7 @@
 # groups), plus that contrast's structural zeros (tables/..._structural_zeros.tsv).
 #  * Tips of tested taxa are coloured by their MaAsLin3 abundance coefficient
 #    (log2 share of reads), from run_maaslin3_rows.R, on a scale running from the
-#    second-named group's colour through white to the first-named group's.
+#    reference group's colour through white to the treated group's (comparisons.tsv).
 #  * Structural zeros have no log2FC; they are drawn in the colour of the group
 #    that has them and labelled with their presence counts and their share of
 #    reads in the mice that carry them (median and range, from structural_zeros.py).
@@ -51,21 +51,22 @@ MID_INK      <- "#F4F4F2"
 RANKS <- c("d", "p", "c", "o", "f", "g", "s")
 RANK_WORD <- c(d = "domain", p = "phylum", c = "class", o = "order", f = "family", g = "genus", s = "species")
 
-# key -> MaAsLin3 row, first-named (positive) group, second-named group, title.
+# key -> MaAsLin3 row, treated (positive) group, reference group, title.
 # Keys keep the ANCOM-BC2 coefficient names, so figure file names line up.
-PANELS <- list(
-  DietSCFAs          = list(row = "SCFAs vs Control",  pos = "SCFAs",    neg = "Control",
-                            title = "SCFAs vs Control, unirradiated"),
-  radrefIR_DietSCFAs = list(row = "SCFAs+IR vs IR",    pos = "SCFAs+IR", neg = "IR",
-                            title = "SCFAs+IR vs IR"),
-  RadiationIR        = list(row = "IR vs Control",     pos = "IR",       neg = "Control",
-                            title = "IR vs Control, control diet"),
-  refSCFAs_RadiationIR = list(row = "SCFAs+IR vs SCFAs", pos = "SCFAs+IR", neg = "SCFAs",
-                            title = "SCFAs+IR vs SCFAs"))
+# One tree per pair in comparisons.tsv, keyed (and named on disk) by its key; the
+# treated group is the positive side.
+COMPARISONS <- read.delim(file.path(THIS_DIR, "comparisons.tsv"), stringsAsFactors = FALSE, na.strings = "")
+PAIRS <- COMPARISONS[COMPARISONS$key != "interaction", ]
+INTERACTION <- COMPARISONS[COMPARISONS$key == "interaction", ]
+PANELS <- setNames(lapply(seq_len(nrow(PAIRS)), function(i)
+  list(row = PAIRS$label[i], pos = PAIRS$treat[i], neg = PAIRS$ref[i],
+       title = sprintf("%s (%s)", PAIRS$label[i], PAIRS$description[i]))), PAIRS$key)
 
 sz_all <- read.delim(file.path(TAB_DIR, paste0(SZ_STEM, "_structural_zeros.tsv")), check.names = FALSE, quote = "")
-ma <- read.delim(ROWS_TSV, check.names = FALSE, quote = "", stringsAsFactors = FALSE)
-ma <- ma[ma$model == "abundance", ]
+ma_all <- read.delim(ROWS_TSV, check.names = FALSE, quote = "", stringsAsFactors = FALSE)
+ma <- ma_all[ma_all$model == "abundance", ]
+# The presence model lists every prevalence-filtered taxon; each row's abundance fit only its own.
+taxa_all <- ma_all[ma_all$model == "prevalence", ]
 ma$robust <- toupper(as.character(ma$robust)) == "TRUE"
 # Fitted rows of one report row: taxon, log2 coefficient, q, robust.
 fitted_row <- function(row) {
@@ -83,6 +84,44 @@ clip <- function(x, lim) pmax(pmin(x, lim), -lim)
 RING_STYLES <- list(
   robust = list(lty = "solid", radius = 1.45, text = sprintf("q < %.2f, holds without any one mouse", ALPHA)),
   fragile = list(lty = "42", radius = 1.45, text = sprintf("q < %.2f, does not hold without every mouse", ALPHA)))
+
+# Node legend beside the tree (style shared with tisha260404's heat_tree.R): one example
+# per node kind. Ringed examples share one neutral fill, so the legend implies no
+# direction or group; a tip whose colour itself is the meaning keeps that colour.
+# items: data.frame(ring = linetype or NA, fill, r (tip radius), text).
+EXAMPLE_FILL <- "#c9c8c3"
+node_legend <- function(items) {
+  items$y <- -4.2 * (seq_len(nrow(items)) - 1)
+  a <- seq(0, 2 * pi, length.out = 61)
+  disc <- do.call(rbind, lapply(seq_len(nrow(items)), function(i)
+    data.frame(x = items$r[i] * cos(a), y = items$y[i] + items$r[i] * sin(a), g = i, fill = items$fill[i])))
+  g <- ggplot() + geom_polygon(data = disc, aes(x = x, y = y, group = g, fill = I(fill)))
+  for (i in which(!is.na(items$ring)))
+    g <- g + geom_path(data = data.frame(x = 1.45 * cos(a), y = items$y[i] + 1.45 * sin(a)), aes(x = x, y = y),
+                       colour = "#2b2b28", linetype = items$ring[i], linewidth = 0.55)
+  g + annotate("text", x = 3.2, y = items$y, label = items$text, hjust = 0, size = 3.1, colour = "#2b2b28") +
+    annotate("text", x = -1.6, y = 3.6, label = "Nodes", hjust = 0, size = 3.1, fontface = "bold", colour = "#6b6b66") +
+    coord_fixed(xlim = c(-1.6, 40), ylim = c(min(items$y) - 2.4, 4.6), expand = FALSE) + theme_void()
+}
+legend_row <- function(ring, fill, text, r = 1) data.frame(ring = ring, fill = fill, r = r, text = text, stringsAsFactors = FALSE)
+call_rows <- function() rbind(
+  legend_row("solid", EXAMPLE_FILL, sprintf("q < %.2f, holds without any one mouse", ALPHA)),
+  legend_row("42", EXAMPLE_FILL, sprintf("q < %.2f, lost when a mouse is left out", ALPHA)))
+
+# Key text in the named node's own colour, lightness capped so pale tips stay readable
+# (hue kept, so a near-zero estimate reads greyish).
+readable <- function(hex, max_L = 45) {
+  if (!length(hex)) return(character(0))
+  luv <- grDevices::convertColor(t(grDevices::col2rgb(hex) / 255), from = "sRGB", to = "Luv")
+  luv[, 1] <- pmin(luv[, 1], max_L)
+  rgb <- pmin(pmax(grDevices::convertColor(luv, from = "Luv", to = "sRGB"), 0), 1)
+  grDevices::rgb(rgb[, 1], rgb[, 2], rgb[, 3])
+}
+ramp_hex <- function(x, ramp, lim) {
+  if (!length(x)) return(character(0))
+  f <- grDevices::colorRamp(ramp)((clip(x, lim) + lim) / (2 * lim))
+  readable(grDevices::rgb(f[, 1], f[, 2], f[, 3], maxColorValue = 255))
+}
 
 # Lineage tokens for one taxon, ending in a tip of its own. A feature named to
 # species ends at its species. Otherwise it gets a tip under its deepest named
@@ -245,7 +284,7 @@ assign_keys <- function(p, sections) {
     ang <- (atan2(g$x - cx0, g$y - cy0) + 2 * pi) %% (2 * pi)
     o <- order(ang)
     k <- if (sec$keys == "number") as.character(seq_along(o)) else letters_key(length(o))
-    data.frame(key = k, section = sec$name, header = sec$header, text = sec$text[o],
+    data.frame(key = k, section = sec$name, header = sec$header, text = sec$text[o], col = sec$col[o],
                tid = g$tid[o], x = g$x[o], y = g$y[o], r = g$r[o], stringsAsFactors = FALSE)
   })
   do.call(rbind, out)
@@ -259,7 +298,7 @@ add_key_labels <- function(p, keys) {
   # heat_tree fixes both the coordinate and the scale limits, so widen both.
   xl <- p$coordinates$limits$x; yl <- p$coordinates$limits$y
   pad <- 0.05 * diff(xl)
-  xl <- xl + c(-pad, pad); yl <- yl + c(0, pad)
+  xl <- xl + c(-pad, pad); yl <- yl + c(-pad, pad)
   p <- suppressMessages(p + scale_x_continuous(expand = c(0, 0), limits = xl) +
                           scale_y_continuous(expand = c(0, 0), limits = yl) +
                           coord_fixed(xlim = xl, ylim = yl))
@@ -271,7 +310,7 @@ add_key_labels <- function(p, keys) {
 
 # The key list, beside the tree: a header per section, then "key  full name  value".
 # KEY_ROWS rows fit one column at a fixed pitch; KEY_TEXT is the text size (mm).
-KEY_ROWS <- 48
+KEY_ROWS <- 36
 KEY_TEXT <- 3.1
 key_panel <- function(keys) {
   if (is.null(keys) || !nrow(keys))
@@ -279,9 +318,9 @@ key_panel <- function(keys) {
   rows <- list()
   for (sec in unique(keys$section)) {
     k <- keys[keys$section == sec, ]
-    rows[[length(rows) + 1]] <- data.frame(key = "", text = k$header[1], head = TRUE)
-    rows[[length(rows) + 1]] <- data.frame(key = k$key, text = k$text, head = FALSE)
-    rows[[length(rows) + 1]] <- data.frame(key = "", text = "", head = FALSE)
+    rows[[length(rows) + 1]] <- data.frame(key = "", text = k$header[1], head = TRUE, ink = "#6b6b66")
+    rows[[length(rows) + 1]] <- data.frame(key = k$key, text = k$text, head = FALSE, ink = k$col)
+    rows[[length(rows) + 1]] <- data.frame(key = "", text = "", head = FALSE, ink = "#2b2b28")
   }
   df <- do.call(rbind, rows)
   df <- df[-nrow(df), ]
@@ -289,10 +328,10 @@ key_panel <- function(keys) {
   df$col <- (seq_len(nrow(df)) - 1) %/% per_col
   df$y <- -((seq_len(nrow(df)) - 1) %% per_col)
   ggplot(df) +
-    geom_text(data = df[!df$head, ], aes(x = col * 1.0, y = y, label = key),
-              hjust = 1, size = KEY_TEXT, fontface = "bold", colour = "#2b2b28") +
-    geom_text(data = df[!df$head, ], aes(x = col * 1.0 + 0.035, y = y, label = text),
-              hjust = 0, size = KEY_TEXT, colour = "#2b2b28") +
+    geom_text(data = df[!df$head, ], aes(x = col * 1.0, y = y, label = key, colour = I(ink)),
+              hjust = 1, size = KEY_TEXT, fontface = "bold") +
+    geom_text(data = df[!df$head, ], aes(x = col * 1.0 + 0.035, y = y, label = text, colour = I(ink)),
+              hjust = 0, size = KEY_TEXT) +
     geom_text(data = df[df$head, ], aes(x = col * 1.0 - 0.06, y = y, label = text),
               hjust = 0, size = KEY_TEXT, fontface = "bold", colour = "#6b6b66") +
     scale_x_continuous(limits = c(-0.08, max(df$col) + 1.0), expand = c(0, 0)) +
@@ -300,12 +339,13 @@ key_panel <- function(keys) {
     theme_void()
 }
 
-save_tree <- function(p, keys, key, title, subtitle, sidecar, key_extra = 0) {
+save_tree <- function(p, keys, key, title, subtitle, sidecar, key_extra = 0, legend) {
   p <- add_key_labels(p, keys) +
     theme(legend.position = "bottom", legend.box = "vertical", legend.title = element_text(size = 9, colour = "#2b2b28"),
           legend.text = element_text(size = 8, colour = "#6b6b66"),
-          plot.margin = margin(4, 4, 4, 4))
-  panel <- key_panel(keys)
+          plot.margin = margin(4, 4, 4, 4)) +
+    guides(linetype = "none")   # the node legend beside the tree explains the rings
+  panel <- cowplot::plot_grid(legend, key_panel(keys), ncol = 1, rel_heights = c(0.25, 0.75))
   two_cols <- !is.null(keys) && nrow(keys) + 2 * length(unique(keys$section)) - 1 > KEY_ROWS
   # key_extra (inches) widens a one-column key: the interaction tree's carrier
   # counts are longer than any other key line.
@@ -335,11 +375,11 @@ draw_panel <- function(key, sp) {
   tested <- data.frame(taxon = fit$taxon, lfc = fit$coef, q = fit$q, robust = fit$robust, sz = FALSE,
                        present_in = NA_character_, counts = NA_character_, share = NA_character_,
                        stringsAsFactors = FALSE)
-  contrast <- paste(sp$pos, "vs", sp$neg)
+  contrast <- sp$row
   z <- sz_all[sz_all$contrast == contrast, ]
   if (nrow(z) == 0) stop("no structural-zero rows for ", contrast)
   zdf <- data.frame(taxon = z$taxon, lfc = NA_real_, q = NA_real_, robust = FALSE, sz = TRUE, present_in = z$present_in,
-                    counts = ifelse(z$present_in == sp$pos,
+                    counts = ifelse(z$present_in == sp$neg,   # reference group first, as the label reads
                                     sprintf("%d/%d vs 0/%d", z$n_present, z$n_group, z$n_group),
                                     sprintf("0/%d vs %d/%d", z$n_group, z$n_present, z$n_group)),
                     share = z$carrier_share,
@@ -373,18 +413,25 @@ draw_panel <- function(key, sp) {
   keys <- assign_keys(p, list(
     list(tids = tr$ids[hit], name = "hit", keys = "number",
          header = sprintf("q < %.2f (solid ring: holds without any one mouse; dashed: does not) · log2", ALPHA),
-         text = hit_text(hit)),
+         text = hit_text(hit), col = ramp_hex(d$lfc[row[hit]], ramp, lim)),
     list(tids = tr$ids[is_sz_tip], name = "sz", keys = "letter",
-         header = sprintf("Structural zeros (dashed ring) · present %s vs %s · share of reads where present", sp$pos, sp$neg),
-         text = sprintf("%s   %s · %s", tr$label[row[is_sz_tip]], d$counts[row[is_sz_tip]], d$share[row[is_sz_tip]]))))
+         header = sprintf("Structural zeros (dashed ring) · present %s vs %s · share of reads where present", sp$neg, sp$pos),
+         text = sprintf("%s   %s · %s", tr$label[row[is_sz_tip]], d$counts[row[is_sz_tip]], d$share[row[is_sz_tip]]),
+         col = readable(unname(GROUP_COLOUR[d$present_in[row[is_sz_tip]]])))))
+  legend <- node_legend(rbind(
+    legend_row(NA, EXAMPLE_FILL, "Tested taxon (colour = MaAsLin3 estimate)"),
+    legend_row(NA, INTERNAL_INK, "Rank above: no estimate of its own", r = 0.45),
+    call_rows(),
+    legend_row("22", EXAMPLE_FILL, "Structural zero, in one group only (lettered)")))
   n_hit <- sum(hit); n_sz <- sum(is_sz_tip); n_tips <- sum(!is.na(row))
   view <- if (GENUS_ONLY) "genus-level names only · " else ""
   name <- save_tree(p, keys, key, sp$title,
     sprintf("%s%s · %d tips · pale nodes: ranks above the tested taxa, no estimate · keyed: %d taxa at q < %.2f (%d hold without any one mouse), %d structural zeros (%s vs %s)",
-            view, DB, n_tips, n_hit, ALPHA, sum(rob), n_sz, sp$pos, sp$neg),
+            view, DB, n_tips, n_hit, ALPHA, sum(rob), n_sz, sp$neg, sp$pos),
     data.frame(pos = sp$pos, neg = sp$neg, tips = n_tips, labelled_hits = n_hit, robust_hits = sum(rob), structural_zeros = n_sz,
                sz_in_pos = sum(d$present_in[row[is_sz_tip]] == sp$pos),
-               sz_in_neg = sum(d$present_in[row[is_sz_tip]] == sp$neg), lfc_limit = lim))
+               sz_in_neg = sum(d$present_in[row[is_sz_tip]] == sp$neg), lfc_limit = lim),
+    legend = legend)
   message(sprintf("[heattree] %s: %d tips, %d q < %.2f labelled, %d structural zeros", name, n_tips, n_hit, ALPHA, n_sz))
 }
 
@@ -406,8 +453,8 @@ NO_ESTIMATE_INK  <- "#A9A395"
 # sized: tip size = mice carrying the taxon, rings fixed at a 32-mouse tip (user, 2026-10-01).
 draw_interaction <- function(sized = TRUE) {
   key <- "interaction"; coef <- "DietSCFAs:RadiationIR"
-  rowname <- "Interaction: SCFAs vs Control"
-  all_rows <- ma[ma$row == rowname, ]   # every prevalence-filtered taxon, fitted or not
+  rowname <- INTERACTION$label
+  all_rows <- taxa_all[taxa_all$row == rowname, ]   # every prevalence-filtered taxon, fitted or not
   fit <- fitted_row(rowname)
   d <- data.frame(taxon = all_rows$taxon, stringsAsFactors = FALSE)
   n_all <- 32
@@ -458,20 +505,29 @@ draw_interaction <- function(sized = TRUE) {
   keys <- assign_keys(p, list(
     list(tids = tr$ids[hit], name = "hit", keys = "number",
          header = sprintf("Abundance interaction q < %.2f (solid ring: holds without any one mouse; dashed: does not) · log2", ALPHA),
-         text = sprintf("%s   %s", tr$label[row[hit]], sub("-", "\u2212", sprintf("%+.2f", d$lfc[row[hit]])))),
+         text = sprintf("%s   %s", tr$label[row[hit]], sub("-", "\u2212", sprintf("%+.2f", d$lfc[row[hit]]))),
+         col = ramp_hex(d$lfc[row[hit]], INTERACTION_RAMP, lim)),
     list(tids = tr$ids[sz], name = "sz", keys = "letter",
          header = "Structural zero, not tested (dotted ring) · mice carrying it per group",
-         text = sprintf("%s   %s", tr$label[row[sz]], d$carriers[row[sz]]))))
+         text = sprintf("%s   %s", tr$label[row[sz]], d$carriers[row[sz]]),
+         col = rep(readable(NO_ESTIMATE_INK), sum(sz)))))
+  legend <- node_legend(rbind(
+    legend_row(NA, EXAMPLE_FILL, "Tested taxon (colour = interaction estimate)"),
+    legend_row(NA, NO_ESTIMATE_INK, "Grey-brown: not tested (< 2 mice in a group)"),
+    legend_row(NA, INTERNAL_INK, "Rank above the tips", r = 0.45),
+    call_rows(),
+    legend_row("11", NO_ESTIMATE_INK, "Structural zero, not tested (lettered)")))
   n_tips <- sum(tip); n_est <- sum(est); n_none <- sum(tip & !d$tested[row]); n_sparse <- n_none - sum(sz)
   view <- if (GENUS_ONLY) "genus-level names only · " else ""
-  name <- save_tree(p, keys, key, "Does radiation's effect differ between diets?",
-    sprintf("%s%s · %d tips: %d coloured by the MaAsLin3 interaction, %d grey-brown (no abundance estimate: %d absent from a whole group, %d too sparse to fit) · pale nodes: ranks above the tips\nkeyed: %d at q < %.2f (%d hold without any one mouse), %d structural zeros (dotted, untested)",
+  name <- save_tree(p, keys, key, "Interaction: does radiation's effect differ between the diets?",
+    sprintf("%s%s · %d tips: %d coloured by the MaAsLin3 interaction, %d grey-brown (no abundance estimate: %d absent from a whole group, %d in fewer than 2 mice of a group) · pale nodes: ranks above the tips\nkeyed: %d at q < %.2f (%d hold without any one mouse), %d structural zeros (dotted, untested)",
             view, DB, n_tips, n_est, n_none, sum(sz), n_sparse, sum(hit), ALPHA, sum(rob), sum(sz)),
     data.frame(tips = n_tips, estimated = n_est, no_estimate = n_none, sparse = n_sparse, q_hits = sum(hit),
                robust_hits = sum(rob), lfc_limit = lim,
                min_mice = min(d$mice[row[tip]]), max_mice = max(d$mice[row[tip]]),
                hits_in_all_mice = sum(d$mice[row[hit]] == n_all)),
-    key_extra = if (sum(sz)) max(0, (max(nchar(d$carriers[row[sz]]) + nchar(tr$label[row[sz]])) - 80) * 0.075) else 0)
+    key_extra = if (sum(sz)) max(0, (max(nchar(d$carriers[row[sz]]) + nchar(tr$label[row[sz]])) - 80) * 0.075) else 0,
+    legend = legend)
   message(sprintf("[heattree] %s: %d tips (%d estimated), %d q < %.2f", name, n_tips, n_est, sum(hit), ALPHA))
 }
 

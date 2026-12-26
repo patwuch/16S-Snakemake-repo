@@ -29,6 +29,7 @@ Usage, inside the qiime2 container:
     python3 structural_zeros.py
 """
 import os
+import sys
 
 import biom
 import numpy as np
@@ -47,13 +48,11 @@ META_FILTER = None
 STEM = "presence_factorial_Greengenes2"   # was ANCOMBC2_factorial_Greengenes2 (outputs kept)
 MAASLIN3_ROWS = "maaslin3/MaAsLin3_factorial_Greengenes2_min4_median_rows.tsv"
 PAIR_BY = None              # metadata column naming the animal, when contrasts are paired
-# (question, label, first-named group, second group), as the DA table words them
-CONTRASTS = [
-    ("Does the diet change the microbiome in unirradiated mice?", "SCFAs vs Control", "SCFAs", "Control"),
-    ("Does the diet change the microbiome in irradiated mice?", "SCFAs+IR vs IR", "SCFAs+IR", "IR"),
-    ("Does radiation change the microbiome within each diet?", "IR vs Control", "IR", "Control"),
-    ("Does radiation change the microbiome within each diet?", "SCFAs+IR vs SCFAs", "SCFAs+IR", "SCFAs"),
-]
+# (question, label, treated group, reference group): the report's four pairs, from
+# comparisons.tsv. The treated group is the "first" (positive-side) group below.
+sys.path.insert(0, THIS_DIR)
+import comparisons  # noqa: E402
+CONTRASTS = [(comparisons.question(c), c["label"], c["treat"], c["ref"]) for c in comparisons.PAIRS]
 # ----
 
 TAB_DIR = os.path.join(OUT_DIR, "tables")
@@ -108,7 +107,7 @@ def taxon_lists():
     """(seen in every group, absent from a group): the taxa MaAsLin3 is given, with
     mice carrying each per group (columns "<Group> (n=8)")."""
     r = pd.read_csv(os.path.join(TAB_DIR, MAASLIN3_ROWS), sep="\t", keep_default_na=False)
-    r = r[(r.model == "abundance") & (r.row == r.row.iloc[0])]
+    r = r[(r.model == "prevalence") & (r.row == r.row.iloc[0])]   # the presence model lists every taxon
     cells = {"Control": "n_Control_None", "IR": "n_Control_IR", "SCFAs": "n_SCFAs_None", "SCFAs+IR": "n_SCFAs_IR"}
     d = pd.DataFrame({"taxon": r.taxon.values, **{f"{g} (n=8)": r[c].values for g, c in cells.items()}})
     d["n_samples"] = d[[f"{g} (n=8)" for g in cells]].sum(axis=1)

@@ -15,7 +15,7 @@
 #                possibly induced by a stronger abundance one.
 #
 # An abundance coefficient counts only if the feature is present in at least
-# one mouse of every cell the row compares (see identifiable()); otherwise it
+# two mice of every cell the row compares (see identifiable()); otherwise it
 # is NA before correction.
 #
 # BH within each row and model. A call (q < 0.05) is robust when it stays at
@@ -30,7 +30,14 @@ source(file.path(THIS_DIR, "maaslin3_common.R"))
 MEDIAN <- "--median-comparison" %in% args
 if (MEDIAN) TAG <- paste0(TAG, "_median")
 
-fit_all <- function(rows = seq_len(n)) setNames(lapply(FITS, fit, rows = rows, median_comparison = MEDIAN), FITS)
+# Abundance from each row's own fit (its tested taxa only); presence from the coding's fit on
+# every taxon, where a taxon missing from a whole group is still fitted.
+fit_all <- function(rows = seq_len(n)) {
+  full <- setNames(lapply(CODINGS, function(cd) fit(cd, rows)$prevalence), CODINGS)
+  setNames(lapply(seq_along(ROWS), function(k)
+    list(abundance = fit(FITS[k], rows, median_comparison = MEDIAN, abundance_only = TRUE)$abundance,
+         prevalence = full[[ROWS[[k]]$coding]])), FITS)
+}
 
 rows_table <- function(f, rows = seq_len(n)) {
   out <- do.call(rbind, lapply(seq_along(ROWS), function(k) do.call(rbind, lapply(c("abundance", "prevalence"), function(model) {
@@ -45,7 +52,7 @@ rows_table <- function(f, rows = seq_len(n)) {
     i <- which(out$row == ROWS[[k]]$row & out$model == "abundance" & !is.na(out$p))
     bad[i] <- !identifiable(out$feature[i], k, rows)
   }
-  out$error[bad] <- "absent from a compared cell: coefficient not identifiable"
+  out$error[bad] <- "fewer than 2 carriers in a compared group: not tested"
   out$p[bad] <- NA
   fitted <- !is.na(out$p) & (is.na(out$error) | grepl("^Prevalence association possibly induced", out$error))
   out$p[!fitted] <- NA
@@ -56,7 +63,7 @@ rows_table <- function(f, rows = seq_len(n)) {
 t0 <- Sys.time()
 res <- rows_table(fit_all())
 message(sprintf("[maaslin3] %s: abundance coefficients set to NA as not identifiable: %d", TAG,
-                sum(res$error %in% "absent from a compared cell: coefficient not identifiable")))
+                sum(res$error %in% "fewer than 2 carriers in a compared group: not tested")))
 res$call <- !is.na(res$q) & res$q < ALPHA
 id <- paste(res$row, res$model, res$feature)
 hold <- integer(nrow(res))

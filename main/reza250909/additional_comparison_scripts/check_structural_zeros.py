@@ -10,6 +10,7 @@ import re
 
 import pandas as pd
 
+import comparisons
 import structural_zeros as sz
 
 
@@ -23,38 +24,26 @@ def check(html, text):
     fresh = sz.tests()
     if len(fresh) != len(df) or not (fresh.p.round(12).values == df.p.round(12).values).all():
         misses.append("structural_zeros.tsv is stale: rerun structural_zeros.py")
-    i = html.index("Absent from first / second")
-    body = html[html.index("<tbody>", i):html.index("</tbody>", i)]
-    got, question = {}, None
-    for r in re.findall(r"<tr[^>]*>(.*?)</tr>", body, re.S):
-        c = [re.sub(r"<[^>]+>", "", x).strip() for x in re.findall(r"<td[^>]*>(.*?)</td>", r)]
-        if len(c) == 6:
-            question, c = c[0], c[1:]
-        got[(question, c[0])] = tuple(c[1:])
-    for r in sz.summary(df):
-        want = (str(r["n"]), f"{r['absent_first']} / {r['absent_second']}", str(r["n_half"]),
-                f"{sz.pct_str(r['med_lo'])}–{sz.pct_str(r['med_hi'])}%")
-        if got.get((r["question"], r["label"])) != want:
-            misses.append(f"presence row {r['label']}: report {got.get((r['question'], r['label']))}, tables {want}")
+    # The summary table is generated (report_tables.sz) and compared whole by check_report.py.
     if re.search(r"Fisher|Firth|calibrat|binary.Jaccard|presence (test|interaction|call)", text):
         misses.append("the report still cites a presence statistic; structural zeros are described, not tested")
     # Carriers' share of reads: recomputed from the counts, and the numbers the prose quotes.
     for c in ("carrier_median_pct", "carrier_min_pct", "carrier_max_pct"):
         if not (fresh[c].round(12).values == df[c].round(12).values).all():
             misses.append(f"structural_zeros.tsv {c} is stale: rerun structural_zeros.py")
-    for w in (f"The median over all {len(df)} calls is {sz.pct_str(df.carrier_median_pct.median())}% of a mouse's reads, "
+    for w in (f"The median over all {len(df)} entries is {sz.pct_str(df.carrier_median_pct.median())}% of a mouse's reads, "
               f"{int((df.carrier_median_pct < 0.1).sum())} are below 0.1%, and in {int((df.carrier_max_pct < 0.1).sum())} "
               f"even the richest carrier stays below 0.1%",
               f"One read is at most {sz.pct_str(sz.one_read_pct())}% of any mouse's reads"):
         if w not in text:
             misses.append(f"carrier share: '{w}' not in report")
-    for t, g, lead, tail in (("s__Bacteroides_H_857956 rodentium", "SCFAs", "Bacteroides_H rodentium at ", " in the {n} unirradiated SCFAs mice"),
+    for t, g, lead, tail in (("s__Bacteroides_H_857956 rodentium", "SCFAs", "Bacteroides_H rodentium at ", " in the {n} SCFA mice"),
                              ("s__Bacteroides_H_857956 rodentium", "IR", "(", " in {n} IR mice)"),
-                             ("s__Ruminococcus_C_59129 flavefaciens_B", "Control", "flavefaciens_B at ", " in {n} control-diet mice"),
-                             ("s__Ruminococcus_C_59129 flavefaciens_B", "Control", "4 of 8 control-diet mice (", " of their reads)"),
-                             ("s__Ruminococcus_C_59129 flavefaciens_B", "SCFAs+IR", "4 of 8 irradiated SCFAs mice (", ")"),
-                             ("g__COE1;s__", "SCFAs", "3 of 8 unirradiated SCFAs mice (", ")"),
-                             ("g__COE1;s__", "IR", "5 of 8 irradiated control-diet mice (", ")")):
+                             ("s__Ruminococcus_C_59129 flavefaciens_B", "Control", "flavefaciens_B at ", " in {n} untreated mice"),
+                             ("s__Ruminococcus_C_59129 flavefaciens_B", "Control", "4 of 8 untreated mice (", " of their reads)"),
+                             ("s__Ruminococcus_C_59129 flavefaciens_B", "SCFAs+IR", "4 of 8 SCFA+IR mice (", ")"),
+                             ("g__COE1;s__", "SCFAs", "3 of 8 SCFA mice (", ")"),
+                             ("g__COE1;s__", "IR", "5 of 8 IR mice (", ")")):
         r = df[df.taxon.str.endswith(t) & (df.present_in == g)].iloc[0]
         w = f"{lead}{r.carrier_share}{tail.format(n=r.n_present)}"
         if w not in text:
@@ -88,8 +77,10 @@ def check_heattrees(html, out_dir):
             got = sorted(l.rstrip("\n").split("\t")[2].rsplit("   ", 1)[1] for l in list(open(kpath))[1:]
                          if l.split("\t")[1] == "sz")
             szt = pd.read_csv(os.path.join(sz.TAB_DIR, f"{sz.STEM}_structural_zeros.tsv"), sep="\t")
-            szt = szt[szt.contrast == f"{s['pos']} vs {s['neg']}"]
-            want = sorted((f"{r.n_present}/{r.n_group} vs 0/{r.n_group}" if r.present_in == s["pos"]
+            label = next(c["label"] for c in comparisons.PAIRS if c["ref"] == s["neg"] and c["treat"] == s["pos"])
+            szt = szt[szt.contrast == label]
+            # Counts read reference group first, as the comparison's label does.
+            want = sorted((f"{r.n_present}/{r.n_group} vs 0/{r.n_group}" if r.present_in == s["neg"]
                            else f"0/{r.n_group} vs {r.n_present}/{r.n_group}") + f" · {r.carrier_share}"
                           for r in szt.itertuples())
             # The genus view keeps a subset of the taxa, so its entries need only be among them.
@@ -109,10 +100,10 @@ def check_heattrees(html, out_dir):
             if "_gplus_" in stem:
                 want = [f"limited to the {s['tips']} tips", f"{s['estimated']} with an abundance estimate",
                         f"{s['q_hits']} call", f"{unfit} structural zeros with their carriers",
-                        f"{s['sparse']} taxon too sparse" if s["sparse"] == "1" else f"{s['sparse']} taxa too sparse"]
+                        f"{s['sparse']} taxa in fewer than 2 mice of a group"]
             else:
                 want = [f"Each of the {s['estimated']} taxa with an estimate", f"The other {s['no_estimate']} are",
-                        f"the {unfit} absent from at least one whole group", f"{s['sparse']} seen in every group but in one or two mice",
+                        f"the {unfit} absent from at least one whole group", f"{s['sparse']} seen in every group but in fewer than 2 mice of at least one",
                         f"{s['tips']} tips in all", f"from {s['min_mice']} to {s['max_mice']} (key at the bottom right)",
                         f"the structural zeros are carried by {un.n_samples.min()} to {un.n_samples.max()}"]
                 if int(s["hits_in_all_mice"]) != int(s["q_hits"]):
@@ -122,8 +113,9 @@ def check_heattrees(html, out_dir):
                     misses.append(f"{stem}: caption lacks '{w}' from its sidecar")
             n += 1
             continue
-        where = " and ".join(p for p in (f"{s['sz_in_pos']} in {s['pos']}" if int(s["sz_in_pos"]) else "",
-                                         f"{s['sz_in_neg']} in {s['neg']}" if int(s["sz_in_neg"]) else "") if p)
+        nm = {"Control": "Ctrl", "IR": "IR", "SCFAs": "SCFA", "SCFAs+IR": "SCFA+IR"}   # the report's group names
+        where = " and ".join(p for p in (f"{s['sz_in_pos']} in {nm[s['pos']]}" if int(s["sz_in_pos"]) else "",
+                                         f"{s['sz_in_neg']} in {nm[s['neg']]}" if int(s["sz_in_neg"]) else "") if p)
         noun = "taxon" if int(s["structural_zeros"]) == 1 else "taxa"
         if f"Also drawn: {s['structural_zeros']} structural-zero {noun}, seen in one group only ({where})" not in cap:
             misses.append(f"{stem}: caption structural zeros do not match its sidecar ({s['structural_zeros']}; {where})")

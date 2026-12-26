@@ -8,8 +8,11 @@ from the same distance matrices, over exactly the samples the tests used.
 Produces four figures, each as paired .svg + .png:
   1. alpha    - per-metric boxplots across the 2x2 design
   2. beta     - PCoA per distance metric, points with per-group ellipses
-  3. permanova_r2 - PERMANOVA R2 per term, stacked per metric
+  3. permanova_r2 - PERMANOVA R2 per comparison (one panel each), per metric
   4. dispersion - betadisper distance-to-centroid per cell
+
+Tests are the report's five comparisons (comparisons.tsv): four pairs "<ref> vs
+<treat>" and the Diet x Radiation interaction.
 
 Usage (from anywhere), inside the qiime2 container:
     python3 plot_diversity_factorial.py
@@ -29,6 +32,9 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Ellipse
 from skbio.stats.ordination import pcoa
 from skbio import DistanceMatrix
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts"))
+import stats_box as sb  # noqa: E402  shared PERMANOVA/PERMDISP box (green/orange on q)
 
 THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 STUDY_DIR = os.path.dirname(THIS_DIR)
@@ -94,6 +100,11 @@ def save(fig, stem):
     plt.close(fig)
 
 
+_cmp = pd.read_csv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "comparisons.tsv"), sep="\t",
+                   keep_default_na=False)
+COMPARISONS = list(_cmp.label)
+
+
 def stat_label(stats, analysis, metric, db, term):
     row = stats[(stats.analysis == analysis) & (stats.metric == metric)
                 & (stats.db == db) & (stats.term == term)]
@@ -102,7 +113,7 @@ def stat_label(stats, analysis, metric, db, term):
     p, q = row.iloc[0]["p_raw"], row.iloc[0]["p_BH"]
     # q is what the claim rests on; p is shown so a near-miss stays visible.
     mark = "*" if pd.notna(q) and q < 0.05 else ""
-    return f"{term}: p={p:.3g}, q={q:.3g}{mark}"
+    return f"{term:<15} p={p:<6.2g} q={q:.2g}{mark}"
 
 
 def plot_alpha(alpha, stats, suffix, order, colors, cell):
@@ -125,26 +136,37 @@ def plot_alpha(alpha, stats, suffix, order, colors, cell):
                       linewidth=0.6, edgecolor="black", color="white", ax=ax)
         # Headroom for the stats box, so it never sits on the highest points.
         lo, hi = d.value.min(), d.value.max()
-        ax.set_ylim(lo - 0.05 * (hi - lo), hi + 0.35 * (hi - lo))
+        ax.set_ylim(lo - 0.05 * (hi - lo), hi + 0.55 * (hi - lo))
         ax.set_title(label, fontsize=11, weight="bold")
         ax.set_xlabel(""); ax.set_ylabel(label)
         ax.tick_params(axis="x", rotation=35)
         for lbl in ax.get_xticklabels():
             lbl.set_ha("right")
-        sub = "\n".join(stat_label(stats, "alpha", metric, db, t)
-                        for t in ("Diet", "Radiation", "Diet:Radiation"))
-        ax.text(0.98, 0.98, sub, transform=ax.transAxes, fontsize=7.5,
-                va="top", ha="right", family="monospace",
-                bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="0.7", alpha=0.9))
-    fig.suptitle("Alpha diversity, Diet x Radiation (n = 8 per cell)\n"
-                 "two-way ANOVA on Diet * Radiation, Type II; q = BH within each term across the 5 metrics shown",
-                 fontsize=12)
+        lines = []
+        for t in COMPARISONS:
+            r = stats[(stats.analysis == "alpha") & (stats.metric == metric) & (stats.db == db) & (stats.term == t)].iloc[0]
+            lines.append([(f"{t:<16}", None)] + sb.pq(r.p_raw, r.p_BH, "sig"))
+        sb.box(ax, lines, loc="upper right", x=0.98, y=0.98, fontsize=7.2)
+    fig.suptitle("Alpha diversity (n = 8 per group)\n"
+                 "pairs: coefficients of one linear model on all 32 mice; Interaction: diet x radiation term; "
+                 "q = BH within each comparison across the 5 metrics shown; bold green: q < 0.05", fontsize=12)
     fig.tight_layout(rect=[0, 0, 1, 0.93])
     save(fig, f"diversity_alpha{suffix}")
 
 
-def plot_beta(meta, suffix, order, colors, cell):
-    fig, axes = plt.subplots(2, 2, figsize=(12, 10))
+def beta_box_lines(stats, metric, db):
+    """PERMANOVA then PERMDISP for each of the five comparisons, on the full distance matrix."""
+    lines = []
+    for analysis, head, kind in (("beta_permanova", "PERMANOVA", "permanova"), ("beta_dispersion", "PERMDISP", "permdisp")):
+        for i, cmp in enumerate(COMPARISONS):
+            r = stats[(stats.analysis == analysis) & (stats.metric == metric) & (stats.db == db) & (stats.term == cmp)].iloc[0]
+            mid = (f"F={r.statistic:<5.2f} R²={r.effect * 100:>3.0f}%  " if kind == "permanova" else " " * 17)
+            lines.append([(f"{head if i == 0 else '':<11}{cmp:<16}{mid}", None)] + sb.pq(r.p_raw, r.p_BH, kind))
+    return lines
+
+
+def plot_beta(meta, stats, suffix, order, colors, cell):
+    fig, axes = plt.subplots(2, 2, figsize=(13, 16))
     for ax, (metric, db, fname, label) in zip(axes.ravel(), BETA_PANELS):
         qza = os.path.join(CORE, fname)
         if not os.path.exists(qza):
@@ -183,63 +205,47 @@ def plot_beta(meta, suffix, order, colors, cell):
         ax.set_title(label, fontsize=11, weight="bold")
         ax.set_xlabel(f"PC1 ({ve.iloc[0]:.1f}%)")
         ax.set_ylabel(f"PC2 ({ve.iloc[1]:.1f}%)")
+        # The tests run on the full distance matrix, not on these two axes.
+        sb.box(ax, beta_box_lines(stats, metric, db), y=-0.10 - 0.06)
 
     handles = [Line2D([], [], marker=COND_MARKERS[r], ls="", mfc=colors[cell[(d, r)]],
                       mec="black", ms=9, label=cell[(d, r)])
                for d in DIET_ORDER for r in COND_ORDER]
     handles.sort(key=lambda h: order.index(h.get_label()))
     fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, fontsize=10)
-    # Deliberately bare: the report reads this plot on its own first, then brings
-    # in PERMANOVA and PERMDISP, which run on the full distance matrix, not on these axes.
-    fig.suptitle("Beta diversity, PCoA (first two axes)", fontsize=12)
-    fig.tight_layout(rect=[0, 0.07, 1, 0.93])
+    fig.suptitle("Beta diversity, PCoA (first two axes), with PERMANOVA and PERMDISP on the full distance matrix\n"
+                 + sb.KEY, fontsize=12)
+    fig.tight_layout(rect=[0, 0.04, 1, 0.95], h_pad=12)
     save(fig, f"diversity_beta_pcoa{suffix}")
 
 
-# PERMANOVA terms are not groups, so they take a categorical palette of their own
-# rather than the metadata group colours. Validated for colour-vision deficiency;
-# the aqua slot is under 3:1 on white, which the direct labels cover.
-TERM_COLORS = {"Diet": "#2a78d6", "Radiation": "#eb6834",
-               "Diet:Radiation": "#1baf7a", "Residual": "#dcdcd7"}
-TERM_LABELS = {"Diet": "Diet", "Radiation": "Radiation",
-               "Diet:Radiation": "Interaction", "Residual": "Residual"}
-
-
 def plot_permanova_r2(stats, suffix):
-    """Stacked R2 per metric: how much of the variation in distances each term
-    explains. The q-values cannot show effect size, and several sit at the
-    permutation floor where they all look the same."""
+    """PERMANOVA R2 per comparison, one panel each: how much of the variation in
+    distances each comparison explains. Pairs are tested on their own 16 mice,
+    the interaction on all 32, so the panels are not parts of one whole. A bar is
+    filled when q < 0.05."""
     perm = stats[stats.analysis == "beta_permanova"]
-    rows = []
-    for metric, db, _f, label in BETA_PANELS:
-        r = perm[(perm.metric == metric) & (perm.db == db)].set_index("term")["effect"]
-        if r.empty:
-            continue
-        # Type II R2 plus the full-model residual need not sum to exactly 1 in
-        # an unbalanced design; each segment is drawn at its own value.
-        parts = {t: float(r[t]) for t in ("Diet", "Radiation", "Diet:Radiation", "Residual")}
-        rows.append((label, parts))
-    rows = rows[::-1]  # first metric on top
-
-    fig, ax = plt.subplots(figsize=(10, 3.6))
-    for y, (label, parts) in enumerate(rows):
-        left = 0.0
-        for term, val in parts.items():
-            ax.barh(y, val * 100, left=left * 100, height=0.6, color=TERM_COLORS[term],
-                    edgecolor="white", linewidth=2)
-            if val >= 0.04:
-                ax.text((left + val / 2) * 100, y, f"{val * 100:.0f}%", ha="center",
-                        va="center", fontsize=9, color="#14181d")
-            left += val
-    ax.set_yticks(range(len(rows)), [r[0] for r in rows])
-    ax.set_xlim(0, max(100, max(sum(p.values()) for _l, p in rows) * 100))
-    ax.set_xlabel("share of variation in distances (PERMANOVA R², %)")
-    for side in ("top", "right", "left"):
-        ax.spines[side].set_visible(False)
-    ax.tick_params(axis="y", length=0)
-    handles = [plt.Rectangle((0, 0), 1, 1, color=TERM_COLORS[t]) for t in TERM_COLORS]
-    ax.legend(handles, [TERM_LABELS[t] for t in TERM_COLORS], ncol=4, frameon=False,
-              loc="lower left", bbox_to_anchor=(0, 1.0), fontsize=9)
+    labels = [label for metric, db, _f, label in BETA_PANELS]
+    fig, axes = plt.subplots(1, len(COMPARISONS), figsize=(3.0 * len(COMPARISONS), 3.4), sharey=True, sharex=True)
+    top = 0
+    for ax, cmp in zip(axes, COMPARISONS):
+        for y, (metric, db, _f, label) in enumerate(BETA_PANELS[::-1]):
+            r = perm[(perm.metric == metric) & (perm.db == db) & (perm.term == cmp)]
+            if r.empty:
+                continue
+            r2, q = float(r.effect.iloc[0]), float(r.p_BH.iloc[0])
+            top = max(top, r2)
+            ax.barh(y, r2 * 100, height=0.6, color="#3b6fb6" if q < 0.05 else "white",
+                    edgecolor="#3b6fb6", linewidth=1.2)
+            ax.text(r2 * 100 + 0.6, y, f"{r2 * 100:.0f}%  q={q:.2g}", va="center", fontsize=8, color="#14181d")
+        ax.set_title(cmp, fontsize=10, weight="bold")
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+        ax.tick_params(axis="y", length=0)
+    axes[0].set_yticks(range(len(labels)), labels[::-1])
+    for ax in axes:
+        ax.set_xlim(0, top * 100 * 1.9)
+    fig.supxlabel("share of variation in distances (PERMANOVA R², %); filled: q < 0.05", fontsize=9)
     fig.tight_layout()
     save(fig, f"diversity_permanova_r2{suffix}")
 
@@ -248,7 +254,7 @@ def plot_dispersion(disp, stats, suffix, order, colors, cell):
     # betadisper labels cells "Diet/Radiation"; show them by their metadata
     # Group name, as every other figure does.
     disp = disp[disp.grouping == "Cell"].copy()
-    disp["Group"] = [cell[tuple(c.split("/"))] for c in disp.group]
+    disp["Group"] = disp.group
     present = [g for g in order if g in set(disp.Group)]
     palette = [colors[g] for g in present]
     fig, axes = plt.subplots(2, 2, figsize=(12, 9))
@@ -267,11 +273,13 @@ def plot_dispersion(disp, stats, suffix, order, colors, cell):
         ax.tick_params(axis="x", rotation=35)
         for lbl in ax.get_xticklabels():
             lbl.set_ha("right")
-        ax.text(0.02, 0.97, stat_label(stats, "beta_dispersion", metric, db, "Cell"),
+        lo, hi = d.distance.min(), d.distance.max()
+        ax.set_ylim(lo - 0.05 * (hi - lo), hi + 0.6 * (hi - lo))
+        ax.text(0.02, 0.97, "\n".join(stat_label(stats, "beta_dispersion", metric, db, t) for t in COMPARISONS),
                 transform=ax.transAxes, fontsize=8, va="top", ha="left",
                 family="monospace",
                 bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="0.7", alpha=0.85))
-    fig.suptitle("Within-cell dispersion (PERMDISP distance to centroid)\n"
+    fig.suptitle("Within-group dispersion (PERMDISP distance to each group's centroid)\n"
                  "spread, not location: tests whether a PERMANOVA result could be a "
                  "variance difference rather than a centroid shift", fontsize=12)
     fig.tight_layout(rect=[0, 0, 1, 0.92])
@@ -299,7 +307,7 @@ def main():
 
     print(f"[plot] {len(meta)} samples, {stats.metric.nunique()} metrics")
     plot_alpha(alpha, stats, suffix, order, colors, cell)
-    plot_beta(meta, suffix, order, colors, cell)
+    plot_beta(meta, stats, suffix, order, colors, cell)
     plot_permanova_r2(stats, suffix)
     plot_dispersion(disp, stats, suffix, order, colors, cell)
 
