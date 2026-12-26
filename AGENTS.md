@@ -1,6 +1,6 @@
 # Instructions for AI agents running this pipeline
 
-This repo runs a QIIME20-based16S rRNA amplicon pipeline (QIIME2, LEfSe, PICRUSt2) with Snakemake and Apptainer containers. Your unless otherwise specified job is to **run the standard pipeline for one study** and report what happened. You are not expected to choose statistical methods or change the pipeline. When in doubt, stop and ask the human. Scripts that are not meant to be globally used or artefacts that belong to a single analysis project must stay STRICTLY within that project folder, a.k.a ('/srv/projects/16S-Snakemake-repo/main/{project_name}'). If you are an agent asked to conduct analysis specific to a single project and you recognise those analysis do not apply to other studies, you are FORBIDDEN to add any new scripts to /srv/projects/16S-Snakemake-repo/scripts. Instead, check with the user and implore them to store those scripts in the project specific folder within /srv/projects/16S-Snakemake-repo/main unless they are 100% sure what they are doing.
+This repo runs a QIIME 2-based 16S rRNA amplicon pipeline (QIIME 2, LEfSe, PICRUSt2) with Snakemake and Apptainer containers. Unless told otherwise, your job is to **run the standard pipeline for one study** and report what happened. You are not expected to choose statistical methods or change the pipeline. When in doubt, stop and ask the human. Scripts that are not meant to be used globally, and artefacts that belong to a single analysis project, must stay STRICTLY within that project folder, a.k.a. `/srv/projects/16S-Snakemake-repo/main/{project_name}`. If you are an agent asked to conduct analysis specific to a single project and you recognise that the analysis does not apply to other studies, you are FORBIDDEN to add any new scripts to /srv/projects/16S-Snakemake-repo/scripts. Instead, check with the user and implore them to store those scripts in the project specific folder within /srv/projects/16S-Snakemake-repo/main unless they are 100% sure what they are doing.
 
 For what each stage does, read [`pipeline_overview.md`](pipeline_overview.md). For metadata rules, read [`quickstart.md`](quickstart.md).
 
@@ -20,6 +20,8 @@ For what each stage does, read [`pipeline_overview.md`](pipeline_overview.md). F
 - the dry run wants to rerun jobs whose outputs already exist and you do not know why
 - a job is killed for running out of memory (SILVA phylogeny/SEPP and PICRUSt2 are the usual cause)
 - a sample is in `raw_data/` but not in `metadata.tsv`, or the reverse
+- the platform is not clear from the files in `raw_data/`, or the read file names do not match that platform's row in the table below
+- `raw_data/` mixes sequencing runs, or `ont_inventory` fails
 - any question involves which test, model, reference level or threshold to use
 - you are about to do anything this file does not cover
 
@@ -37,8 +39,16 @@ If the name matches another study's, that study's results get overwritten. Check
 
 **Raw reads** go in `main/<study>/raw_data/<sampleid>/`, one folder per sample. The folder name is the sample ID.
 
-- NGS (Illumina V3-V4): each folder holds exactly two files, ending `_1.fq.gz`/`_2.fq.gz`, `_1.fastq.gz`/`_2.fastq.gz`, or `_R1.fastq.gz`/`_R2.fastq.gz`.
-- TGS (PacBio full length): each folder holds exactly one read file.
+| `PLATFORM` | `SEQUENCE_TYPE` | `REGION` | Each `raw_data/<sampleid>/` folder holds | Rules file |
+|---|---|---|---|---|
+| `Illumina` | `NGS` | `region_V3V4` | exactly two files, ending `_1.fq.gz`/`_2.fq.gz`, `_1.fastq.gz`/`_2.fastq.gz`, or `_R1.fastq.gz`/`_R2.fastq.gz` | `NGS.smk` |
+| `Element` | `NGS` | `region_V3V4` | same as Illumina | `NGS.smk` |
+| `PacBio` | `TGS` | `full_length` | exactly one read file | `PacBio.smk` |
+| `ONT` | `TGS` | `full_length` | any number of MinKNOW pass chunks (`*.fastq` or `*.fastq.gz`), already basecalled and demultiplexed | `ONT.smk` |
+
+Every rules file ends at `table-dada2.qza`, `rep-seqs-dada2.qza` and `dada2-stats.qza`. From there on, all platforms share the same rules (`feature_table.smk`, then taxonomy, diversity, LEfSe and PICRUSt2). When a job fails, this tells you whether to look in the platform's file or in the shared part.
+
+Check the read file names before the first run. Paired files with other endings (for example bcl-convert's `_R1_001.fastq.gz`) are not recognised and the run stops. Do not rename read files: tell the human. Loose files at the top of `raw_data/` (run reports, stats tables) are ignored.
 
 **Metadata** is `main/<study>/metadata.tsv`, tab-separated.
 
@@ -47,7 +57,20 @@ If the name matches another study's, that study's results get overwritten. Check
 - Optional `PrimaryOrder` (integers) and `PrimaryColor` (hex codes) set the plot order and colours of the second column.
 - **A sample missing from `metadata.tsv` is dropped silently from every result.** Before running, check that every `raw_data/` folder has a metadata row. Confirm with the human that any missing ones are left out on purpose.
 
-**Config:** copy `config/config_TEMPLATE.yaml` to `config/config_<study>.yaml` and fill it in. Valid combinations are `SEQUENCE_TYPE: 'NGS'` with `REGION: 'region_V3V4'`, or `SEQUENCE_TYPE: 'TGS'` with `REGION: 'full_length'`. List each metadata column to compare under `DESIGN.FACTORS`. Do not add `INTERACTIONS` or `COVARIATES` keys, because they cause an error.
+**Dropping samples after denoising is by design.** Everything up to `table-dada2.qza` uses every folder in `raw_data/`, whatever `metadata.tsv` says. `filter_table_to_metadata` is the first rule that reads `metadata.tsv`, and it drops the samples that have no row. This lets a human keep every sample of a sequencing run for denoising, which needs as many samples as possible, and still analyse only some of them. To do that, the human saves the full file as `metadata_full.tsv` and removes rows from `metadata.tsv`. Only `filter_table_to_metadata` and the rules after it rerun. Never remove rows yourself: which samples to analyse is the human's decision.
+
+Why the whole run matters, by platform:
+
+| Platform | What uses all samples before the filter |
+|---|---|
+| Illumina, Element (`NGS.smk`) | DADA2 learns one error model from all samples; the truncation lengths are chosen from all samples' quality profiles |
+| PacBio (`PacBio.smk`) | DADA2 (`denoise-ccs`) learns one error model from all samples |
+| ONT, OTU branch (`ONT.smk`) | OTUs are clustered from reads pooled across all samples, so the OTU set itself depends on which samples are in `raw_data/` |
+| ONT, Emu branch (`ont_taxa`) | Nothing: Emu classifies each sample on its own. **`tables/emu/` is not filtered by `metadata.tsv`** and lists every `raw_data/` sample |
+
+Because the error model assumes reads from one run, tell the human if `raw_data/` mixes sequencing runs, for example after a top-up sequencing. For ONT, `tables/ont_inventory_samples.tsv` flags samples sequenced on more than one run.
+
+**Config:** copy `config/config_TEMPLATE.yaml` to `config/config_<study>.yaml` and fill it in. Set `SEQUENCE_TYPE`, `PLATFORM` and `REGION` to one row of the table above. Always set `PLATFORM` in a new config: if it is missing, the pipeline assumes Illumina (NGS) or PacBio (TGS) and only prints a warning. Do not add `PLATFORM` to an existing study's config without asking. List each metadata column to compare under `DESIGN.FACTORS`. Do not add `INTERACTIONS` or `COVARIATES` keys, because they cause an error.
 
 ## Running
 
@@ -70,9 +93,29 @@ If the machine has SLURM set up and the human asks for a batch job:
 sbatch --job-name=<study> scripts/slurm/submit_project.sbatch config/config_<study>.yaml
 ```
 
+## ONT studies
+
+ONT runs in two branches:
+
+| Branch | Target | Status | Output |
+|---|---|---|---|
+| A: Emu abundance | `ont_taxa` | working | `tables/emu/emu_{species,genus}_{counts,relative}.tsv`, read-level profiles per sample |
+| B: OTUs | `ont_otus`, or no target | **draft** | `table-dada2.qza` / `rep-seqs-dada2.qza` from consensus OTUs, then the full shared pipeline |
+
+A run with no target goes through Branch B, so taxonomy, diversity, LEfSe and PICRUSt2 on ONT data rest on the draft. **On ONT, run `ont_taxa` unless the human explicitly asks for the full pipeline.** Put the target right after `--cores N`. Placed later, `--sdm` or `--configfile` swallows it:
+
+```bash
+scripts/run_snakemake.sh -n --cores all ont_taxa --sdm apptainer --configfile config/config_<study>.yaml
+```
+
+- `ont_inventory` runs first and checks every chunk. If it fails (corrupt file, malformed header, duplicate read IDs), stop and quote the error. Do not move or remove chunks to make it pass. Its table `tables/ont_inventory_samples.tsv` also flags samples sequenced on more than one run and samples missing from `metadata.tsv`. Report those to the human.
+- The Emu database defaults to `reference/Emu/emu_default/emu`. The `ONT_*` and `EMU_DB` settings are not in the template; their defaults are listed in the header of `rules/ONT.smk`. The Branch B values are placeholders still to be decided. Do not change any of them without asking.
+- `rules/ONT_otu.draft.smk` is not part of the pipeline. Never include it, adopt it or copy rules from it.
+- `tables/emu/` is not filtered by `metadata.tsv` (see the metadata section above).
+
 ## Checking the result
 
-A run is finished when Snakemake prints `steps (100%) done` and `main/<study>/visualisations_report.pdf` exists. Then report:
+A run is finished when Snakemake prints `steps (100%) done` and `main/<study>/visualisations_report.pdf` exists. An ONT `ont_taxa` run makes no report: it is finished when the four `tables/emu/*.tsv` files exist. Then report:
 
 - the rarefaction depths used (`main/<study>/tables/*rarefy_depth.csv`)
 - where the report and plots are (`visualisations_report.pdf`, `plots/`, `tables/`)

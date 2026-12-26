@@ -31,7 +31,7 @@ Currently we work with Illumina for our NGS data and PacBio for our TGS data.
 
 ## Stage 2 — Adapter Trimming & Denoising
 
-**Rules:** `NGS.smk` or `TGS.smk` (selected based on `SEQUENCE_TYPE`)
+**Rules:** `NGS.smk` (Illumina, Element), `PacBio.smk` or `ONT.smk` (selected by `PLATFORM`); everything from `table-dada2.qza` on is in `feature_table.smk`
 
 ### 2a. Import
 
@@ -128,7 +128,7 @@ The feature table (`.biom`), representative sequences (`.fna`), and taxonomy ass
 
 ## Stage 4 — Diversity Analyses
 
-**Rules:** `NGS.smk` / `TGS.smk` (rarefaction), `diversity.smk`
+**Rules:** `feature_table.smk` (rarefaction), `diversity.smk`
 
 ### 4a. Two-Stage Rarefaction
 
