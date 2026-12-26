@@ -20,6 +20,7 @@ import pandas as pd  # noqa: E402
 from matplotlib.colors import LogNorm  # noqa: E402
 from matplotlib.ticker import FixedLocator, MaxNLocator, NullLocator  # noqa: E402
 
+from pcoa_ellipse import ellipse  # noqa: E402
 from tumour_style import ARM, VOLUME_LABEL, INK, MUTED, VOLUME_CMAP, dispersion_figure, save  # noqa: E402
 
 LEVELS = {"MetaCyc": "MetaCyc pathways", "EC": "Enzymes (EC)", "KO": "KEGG orthologs (KO)"}
@@ -76,6 +77,7 @@ def pcoa(tables, meta, out):
             a = d[d.Treatment == arm]
             sc = ax.scatter(a.PC1, a.PC2, s=58, marker=st["marker"], c=a.TumourVolume, cmap=VOLUME_CMAP, norm=norm,
                             edgecolors=st["color"], linewidths=1.4, zorder=3)
+            ellipse(ax, a.PC1, a.PC2, st["color"])
         for _, r in d.iterrows():
             ax.annotate(r.Cage, (r.PC1, r.PC2), xytext=(4, 3), textcoords="offset points", fontsize=6.5, color=MUTED)
         ax.set_title(LEVELS[lv], fontsize=10.5, color=INK, loc="left")
